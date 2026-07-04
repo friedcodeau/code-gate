@@ -15,7 +15,13 @@ exactly what blocks a bad merge — the results never drift.
 ## Features
 
 - 🔒 **Secret detection** — flags hardcoded credentials (OpenAI, GitHub, AWS, Slack,
-  Google API keys, private-key blocks) with a one-click "move to env var" fix.
+  Google API keys, private-key blocks, plus a high-entropy check for anything else) with
+  a one-click "move to env var" fix.
+- 📦 **Hallucinated-import detection** — flags imports/requires that aren't declared in
+  `package.json` and aren't a Node builtin — the signature AI "made-up package" bug.
+- 🧹 **Code-smell checks** — empty catch blocks, `eval()`, command injection via
+  interpolated `exec`/`execSync`, and unimplemented placeholder stubs left by AI
+  generators (`throw new Error('not implemented')`, `// your logic here`).
 - 🔁 **Hallucination-loop detection** — flags runs of identical repeated lines.
 - 🧠 **LLM semantic layer** — optionally sends parseable code to Claude, OpenAI, or
   Gemini to catch hallucinated APIs, logic errors, security vulnerabilities,
@@ -84,6 +90,7 @@ scoped to changed lines only — see `auditMode` below.
 | `aiQualityGate.cloudEndpoint` | `""` | Override the provider's API URL (for proxies or self-hosted endpoints). |
 | `aiQualityGate.auditMode` | `fullDocument` | `fullDocument` audits everything; `changedLines` scopes local findings to lines changed since the file was opened or last saved; `gitDiff` scopes them to lines that differ from the committed git HEAD version (new/untracked files are audited in full). |
 | `aiQualityGate.debounceMs` | `400` | Idle delay before auditing, to avoid auditing on every keystroke. |
+| `aiQualityGate.llmTrigger` | `onSave` | When to dispatch the (billed) LLM call: `onSave` only, or `onChange` on every debounced edit. Local checks always run live regardless. |
 
 ## CI / pre-commit gate
 

@@ -14,6 +14,7 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import * as path from 'path';
 import { execFile } from 'child_process';
+import { createHash } from 'crypto';
 import { parse } from '@typescript-eslint/typescript-estree';
 import {
   collectLocalFindings,
@@ -22,6 +23,7 @@ import {
   LlmFinding
 } from './checks';
 import { callLlm, LlmProvider } from './llm';
+import { loadDeclaredPackages } from './packageInfo';
 
 // Create a connection for the server, using Node's IPC as a transport.
 // Also include all preview / proposed LSP features.
@@ -78,6 +80,7 @@ connection.onInitialized(() => {
 });
 
 type AuditMode = 'fullDocument' | 'changedLines' | 'gitDiff';
+type LlmTrigger = 'onSave' | 'onChange';
 
 interface GateSettings {
   llmProvider: LlmProvider;
@@ -86,6 +89,7 @@ interface GateSettings {
   cloudEndpoint: string;
   auditMode: AuditMode;
   debounceMs: number;
+  llmTrigger: LlmTrigger;
 }
 
 const defaultSettings: GateSettings = {
@@ -94,7 +98,8 @@ const defaultSettings: GateSettings = {
   llmModel: '',
   cloudEndpoint: '',
   auditMode: 'fullDocument',
-  debounceMs: 400
+  debounceMs: 400,
+  llmTrigger: 'onSave'
 };
 let globalSettings: GateSettings = defaultSettings;
 
@@ -104,6 +109,19 @@ const documentSettings: Map<string, Thenable<GateSettings>> = new Map();
 const documentBaselines: Map<string, string> = new Map();
 // Pending debounce timers, keyed by document URI.
 const pendingValidations: Map<string, ReturnType<typeof setTimeout>> = new Map();
+// Bumped every time a validation starts for a document; a validation only
+// publishes its diagnostics if its generation is still the latest when it
+// finishes, so a slow LLM response can't overwrite fresher results with stale
+// ones (e.g. an in-flight full-document call finishing after a newer edit).
+const documentGenerations: Map<string, number> = new Map();
+// LLM findings keyed by document URI, cached by content hash — identical text
+// (e.g. re-opening a document, or a debounce firing on unchanged content)
+// skips a redundant paid API call.
+const llmResultCache: Map<string, { hash: string; findings: LlmFinding[] }> = new Map();
+
+function hashText(text: string): string {
+  return createHash('sha1').update(text).digest('hex');
+}
 
 const GIT_TIMEOUT_MS = 3000;
 // HEAD content changes only on commit/checkout, so a short cache avoids
@@ -172,7 +190,8 @@ function normalizeSettings(raw: unknown): GateSettings {
       s.auditMode === 'changedLines' ? 'changedLines'
         : s.auditMode === 'gitDiff' ? 'gitDiff'
           : 'fullDocument',
-    debounceMs: Number.isFinite(debounceMs) ? Math.max(0, debounceMs) : defaultSettings.debounceMs
+    debounceMs: Number.isFinite(debounceMs) ? Math.max(0, debounceMs) : defaultSettings.debounceMs,
+    llmTrigger: s.llmTrigger === 'onChange' ? 'onChange' : 'onSave'
   };
 }
 
@@ -196,9 +215,20 @@ documents.onDidOpen(e => {
   scheduleValidation(e.document);
 });
 
-// Refresh the baseline on save — saved content is the new "known good" state.
+// Refresh the baseline on save — saved content is the new "known good" state —
+// and re-validate immediately (bypassing the debounce; saves aren't rapid-fire
+// like keystrokes). By default the LLM layer only runs on save (see
+// `llmTrigger`), so this is also what actually dispatches it.
 documents.onDidSave(e => {
   documentBaselines.set(e.document.uri, e.document.getText());
+  const timer = pendingValidations.get(e.document.uri);
+  if (timer) {
+    clearTimeout(timer);
+    pendingValidations.delete(e.document.uri);
+  }
+  validateTextDocument(e.document, { runLlmNow: true }).catch(err =>
+    connection.console.error(`Validation error: ${err?.message ?? err}`)
+  );
 });
 
 // Re-validate (debounced) whenever the content changes.
@@ -211,6 +241,8 @@ documents.onDidClose(e => {
   documentSettings.delete(e.document.uri);
   documentBaselines.delete(e.document.uri);
   gitHeadCache.delete(e.document.uri);
+  documentGenerations.delete(e.document.uri);
+  llmResultCache.delete(e.document.uri);
   const timer = pendingValidations.get(e.document.uri);
   if (timer) {
     clearTimeout(timer);
@@ -232,7 +264,12 @@ async function scheduleValidation(textDocument: TextDocument): Promise<void> {
     // Re-fetch the live document; it may have changed or closed since scheduling.
     const current = documents.get(uri);
     if (current) {
-      validateTextDocument(current).catch(err =>
+      // The LLM layer only runs on every keystroke-debounce when the user has
+      // explicitly opted into that (llmTrigger: 'onChange'); the default
+      // ('onSave') dispatches it only from the save handler above, since a
+      // full-document LLM call on every pause while typing is expensive and
+      // mostly re-analyzes text the model hasn't finished changing.
+      validateTextDocument(current, { runLlmNow: settings.llmTrigger === 'onChange' }).catch(err =>
         connection.console.error(`Validation error: ${err?.message ?? err}`)
       );
     }
@@ -240,15 +277,24 @@ async function scheduleValidation(textDocument: TextDocument): Promise<void> {
   pendingValidations.set(uri, timer);
 }
 
-async function validateTextDocument(textDocument: TextDocument): Promise<void> {
+async function validateTextDocument(
+  textDocument: TextDocument,
+  opts: { runLlmNow: boolean }
+): Promise<void> {
   const settings = await getDocumentSettings(textDocument.uri);
+  const uri = textDocument.uri;
+  const myGeneration = (documentGenerations.get(uri) ?? 0) + 1;
+  documentGenerations.set(uri, myGeneration);
+
   const text = textDocument.getText();
   const lines = text.split('\n');
   const diagnostics: Diagnostic[] = [];
 
   // 1. Deterministic layer (local, fast) — always runs. Shared with the CLI gate
   //    via collectLocalFindings so the editor and CI surface identical findings.
-  for (const f of collectLocalFindings(text)) {
+  const filePath = uriToPath(uri);
+  const knownPackages = filePath ? loadDeclaredPackages(filePath) : undefined;
+  for (const f of collectLocalFindings(text, { knownPackages })) {
     diagnostics.push({
       severity: f.severity as DiagnosticSeverity,
       range: {
@@ -266,15 +312,17 @@ async function validateTextDocument(textDocument: TextDocument): Promise<void> {
   // file's committed HEAD version.
   let baseline: string | undefined;
   if (settings.auditMode === 'changedLines') {
-    baseline = documentBaselines.get(textDocument.uri);
+    baseline = documentBaselines.get(uri);
   } else if (settings.auditMode === 'gitDiff') {
-    baseline = await getGitHeadContent(textDocument.uri);
+    baseline = await getGitHeadContent(uri);
   }
-  let localDiagnostics = applyAuditScope(diagnostics, baseline, text);
+  const changedLines = baseline !== undefined ? computeChangedLines(baseline, text) : undefined;
+  let localDiagnostics = applyAuditScope(diagnostics, changedLines);
 
   // 2. Semantic layer (LLM) — only dispatched when the syntax parses, so the
-  //    LLM receives analyzable code. LLM findings are file-level and are
-  //    not diff-scoped.
+  //    LLM receives analyzable code. LLM findings are scoped to the same
+  //    changed-lines set as local findings, so `changedLines`/`gitDiff` modes
+  //    stay focused on newly introduced code end to end.
   let parseable = true;
   try {
     parse(text, { jsx: true, loc: true, range: true });
@@ -282,48 +330,58 @@ async function validateTextDocument(textDocument: TextDocument): Promise<void> {
     parseable = false;
   }
 
-  if (parseable && settings.llmProvider !== 'none' && settings.apiKey) {
+  if (opts.runLlmNow && parseable && settings.llmProvider !== 'none' && settings.apiKey) {
     const logger = {
       info: (msg: string) => connection.console.info(msg),
       error: (msg: string) => connection.console.error(msg),
     };
-    const findings = await callLlm(
-      text,
-      textDocument.uri,
-      {
-        provider: settings.llmProvider,
-        apiKey: settings.apiKey,
-        endpointOverride: settings.cloudEndpoint,
-        model: settings.llmModel,
-      },
-      lines.length,
-      logger
-    );
-    for (const f of findings) {
-      localDiagnostics.push(llmFindingToDiagnostic(f));
-    }
+    const hash = hashText(text);
+    const cached = llmResultCache.get(uri);
+    const findings = cached && cached.hash === hash
+      ? cached.findings
+      : await callLlm(
+        text,
+        uri,
+        {
+          provider: settings.llmProvider,
+          apiKey: settings.apiKey,
+          endpointOverride: settings.cloudEndpoint,
+          model: settings.llmModel,
+        },
+        lines.length,
+        logger
+      );
+    llmResultCache.set(uri, { hash, findings });
+
+    const llmDiagnostics = applyAuditScope(findings.map(llmFindingToDiagnostic), changedLines);
+    localDiagnostics = localDiagnostics.concat(llmDiagnostics);
   }
 
-  connection.sendDiagnostics({ uri: textDocument.uri, diagnostics: localDiagnostics });
+  // A newer validation for this document has already started (or finished)
+  // while we were awaiting the LLM — drop these stale results rather than
+  // publishing diagnostics for a version of the text that's no longer current.
+  if (documentGenerations.get(uri) !== myGeneration) {
+    return;
+  }
+
+  connection.sendDiagnostics({ uri, diagnostics: localDiagnostics });
 }
 
 function applyAuditScope(
   diagnostics: Diagnostic[],
-  baseline: string | undefined,
-  text: string
+  changedLines: Set<number> | undefined
 ): Diagnostic[] {
-  if (baseline === undefined) {
+  if (changedLines === undefined) {
     // fullDocument mode, or no baseline available (e.g. a new/untracked file in
     // gitDiff mode) — don't suppress anything.
     return diagnostics;
   }
-  const changed = computeChangedLines(baseline, text);
-  if (changed.size === 0) {
+  if (changedLines.size === 0) {
     return [];
   }
   return diagnostics.filter(d => {
     for (let line = d.range.start.line; line <= d.range.end.line; line++) {
-      if (changed.has(line)) {
+      if (changedLines.has(line)) {
         return true;
       }
     }

@@ -2,7 +2,7 @@
   "name": "ai-quality-gate",
   "displayName": "AI Quality Gate",
   "description": "Audits AI-generated code diffs to prevent vibe coding leakage.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "friedcode",
   "author": "ithadu",
   "license": "MIT",
@@ -99,6 +99,19 @@
           "default": 400,
           "minimum": 0,
           "description": "Delay in milliseconds to wait after the last edit before auditing. Prevents auditing (and cloud calls) on every keystroke."
+        },
+        "aiQualityGate.llmTrigger": {
+          "type": "string",
+          "enum": [
+            "onSave",
+            "onChange"
+          ],
+          "enumDescriptions": [
+            "Only call the LLM when the file is saved — local checks still run live as you type.",
+            "Call the LLM on every debounced edit, same as the local checks (more responsive, more API calls)."
+          ],
+          "default": "onSave",
+          "description": "When to dispatch the LLM semantic layer. Local checks always run live; this only controls the (billed) LLM call."
         }
       }
     }

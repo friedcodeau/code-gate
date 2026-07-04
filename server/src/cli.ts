@@ -7,6 +7,7 @@ import { readFileSync } from 'fs';
 import * as path from 'path';
 import { collectLocalFindings, computeChangedLines, Finding } from './checks';
 import { callLlm, LlmProvider } from './llm';
+import { loadDeclaredPackages } from './packageInfo';
 import {
   parseArgs,
   CliOptions,
@@ -134,7 +135,8 @@ async function auditFile(file: string, opts: CliOptions): Promise<Finding[]> {
     return [];
   }
 
-  let findings = collectLocalFindings(content);
+  const knownPackages = loadDeclaredPackages(path.resolve(file));
+  let findings = collectLocalFindings(content, { knownPackages });
   if (!opts.scanSecrets) {
     findings = findings.filter(f => f.code !== 'secret');
   }
@@ -157,6 +159,28 @@ async function auditFile(file: string, opts: CliOptions): Promise<Finding[]> {
   return findings;
 }
 
+// Bound the number of files audited concurrently so a large PR with --llm
+// doesn't serialize one HTTP round-trip after another.
+const AUDIT_CONCURRENCY = 5;
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function runNext(): Promise<void> {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await worker(items[i]);
+    }
+  }
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runNext());
+  await Promise.all(workers);
+  return results;
+}
+
 async function main(): Promise<void> {
   let opts: CliOptions;
   try {
@@ -173,13 +197,11 @@ async function main(): Promise<void> {
   }
 
   const files = resolveTargetFiles(opts).filter(isAuditable);
-  const results: FileResult[] = [];
-  for (const file of files) {
+  const perFile = await mapWithConcurrency(files, AUDIT_CONCURRENCY, async file => {
     const findings = await auditFile(file, opts);
-    if (findings.length > 0) {
-      results.push({ file, findings });
-    }
-  }
+    return findings.length > 0 ? { file, findings } : undefined;
+  });
+  const results: FileResult[] = perFile.filter((r): r is FileResult => r !== undefined);
 
   const output =
     opts.format === 'json' ? formatJson(results)

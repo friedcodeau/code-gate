@@ -2,6 +2,13 @@
 // Run with: npm test
 import {
   scanSecrets,
+  scanEntropySecrets,
+  scanEval,
+  scanCommandInjection,
+  scanEmptyCatch,
+  scanPlaceholders,
+  scanImportSpecifiers,
+  findUnknownImports,
   scanRepetition,
   computeChangedLines,
   collectLocalFindings,
@@ -45,6 +52,101 @@ assert(
   const f = scanSecrets('x = "sk-abcdefghijklmnopqrstuvwxyz0123456789"');
   assert(f[0].end > f[0].start, 'scanSecrets returns a non-empty range');
 }
+
+// --- scanEntropySecrets ---
+assert(
+  scanEntropySecrets('const apiToken = "Zk9m2QxP7wLr4Nb8Vt1Yc6Hj3Fs0Dg5A";').length === 1,
+  'scanEntropySecrets flags a high-entropy value assigned to a credential-like name'
+);
+assert(
+  scanEntropySecrets('const apiToken = "your-api-token-here-changeme";').length === 0,
+  'scanEntropySecrets ignores obvious placeholder values'
+);
+assert(
+  scanEntropySecrets('const greeting = "Zk9m2QxP7wLr4Nb8Vt1Yc6Hj3Fs0Dg5A";').length === 0,
+  'scanEntropySecrets ignores high-entropy values assigned to non-credential names'
+);
+assert(
+  scanEntropySecrets('const token = "aaaaaaaaaaaaaaaaaaaaaaaa";').length === 0,
+  'scanEntropySecrets ignores low-entropy values even with a credential-like name'
+);
+
+// --- scanEval ---
+assert(scanEval('eval(userInput);').length === 1, 'scanEval flags eval() calls');
+assert(scanEval('const evaluator = 1;').length === 0, 'scanEval does not flag identifiers containing "eval"');
+assert(
+  scanEval('// example: eval(x) is unsafe\nconst x = 1;').length === 0,
+  'scanEval ignores eval() mentioned in a line comment'
+);
+assert(
+  scanEval('/** Matches `eval(...)` calls */\nconst x = 1;').length === 0,
+  'scanEval ignores eval() mentioned in a block/doc comment'
+);
+assert(
+  scanEval('const url = "http://example.com"; eval(x);').length === 1,
+  'scanEval still flags real eval() calls on a line containing a URL-like string'
+);
+
+// --- scanCommandInjection ---
+assert(
+  scanCommandInjection('exec(`rm -rf ${dir}`);').length === 1,
+  'scanCommandInjection flags exec() with template-literal interpolation'
+);
+assert(
+  scanCommandInjection('execSync("ls -la");').length === 0,
+  'scanCommandInjection ignores static exec() commands'
+);
+
+// --- scanEmptyCatch ---
+assert(scanEmptyCatch('try { risky(); } catch (e) {}').length === 1, 'scanEmptyCatch flags an empty catch block');
+assert(
+  scanEmptyCatch('try { risky(); } catch (e) { log(e); }').length === 0,
+  'scanEmptyCatch ignores a catch block that handles the error'
+);
+assert(
+  scanEmptyCatch('/** Matches empty `catch { }` blocks. */\nfunction f() {}').length === 0,
+  'scanEmptyCatch ignores "catch { }" mentioned in a doc comment'
+);
+
+// --- scanPlaceholders ---
+assert(
+  scanPlaceholders("throw new Error('not implemented');").length === 1,
+  'scanPlaceholders flags a not-implemented throw'
+);
+assert(
+  scanPlaceholders('// your logic here').length === 1,
+  'scanPlaceholders flags a "your logic here" comment stub'
+);
+assert(
+  scanPlaceholders('throw new Error("invalid input");').length === 0,
+  'scanPlaceholders ignores ordinary error throws'
+);
+
+// --- scanImportSpecifiers / findUnknownImports ---
+{
+  const refs = scanImportSpecifiers("import { z } from 'zod';\nconst fs = require('fs');");
+  assert(refs.length === 2 && refs[0].specifier === 'zod' && refs[1].specifier === 'fs', 'scanImportSpecifiers extracts import and require specifiers');
+}
+assert(
+  findUnknownImports("import { z } from 'zod';", new Set(['zod'])).length === 0,
+  'findUnknownImports allows a declared dependency'
+);
+assert(
+  findUnknownImports("import { z } from 'zod-super-validate';", new Set(['zod'])).length === 1,
+  'findUnknownImports flags an undeclared package'
+);
+assert(
+  findUnknownImports("import fs from 'fs';\nimport fsp from 'node:fs/promises';", new Set()).length === 0,
+  'findUnknownImports allows Node builtins (with or without the node: prefix)'
+);
+assert(
+  findUnknownImports("import { helper } from './local-helper';", new Set()).length === 0,
+  'findUnknownImports ignores relative imports'
+);
+assert(
+  findUnknownImports("import { z } from '@scope/pkg/sub';", new Set(['@scope/pkg'])).length === 0,
+  'findUnknownImports resolves scoped package subpaths to the package root'
+);
 
 // --- scanRepetition ---
 assert(
@@ -181,6 +283,14 @@ assert(
 assert(
   collectLocalFindings('const x = 1;').length === 0,
   'collectLocalFindings returns nothing for clean code'
+);
+assert(
+  collectLocalFindings("import { z } from 'zod';").length === 0,
+  'collectLocalFindings skips the import check when knownPackages is not provided'
+);
+assert(
+  collectLocalFindings("import { z } from 'zod';", { knownPackages: new Set() }).length === 1,
+  'collectLocalFindings flags an undeclared import when knownPackages is provided'
 );
 
 // --- parseArgs ---

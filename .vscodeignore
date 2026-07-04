@@ -1,4 +1,6 @@
 .vscode/**
+.claude/**
+HANDOFF.md
 client/**
 server/**
 cloud-backend-mock/**

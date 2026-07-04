@@ -94,10 +94,12 @@ function buildRequest(config: LlmConfig, code: string, fileName: string): Provid
       };
 
     case 'gemini': {
-      const url = `${baseEndpoint}/models/${model}:generateContent?key=${config.apiKey}`;
+      // Pass the key as a header, not a URL query param — query strings can
+      // leak into proxy/server access logs.
+      const url = `${baseEndpoint}/models/${model}:generateContent`;
       return {
         url,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ parts: [{ text: userMessage }] }],
