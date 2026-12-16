@@ -74,6 +74,11 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20
+
     - name: Run AI Quality Gate
       id: gate
       shell: bash
@@ -116,11 +121,25 @@ runs:
           ARGS+=("${FILE_ARR[@]}")
         fi
 
-        if [ -f "${{ github.action_path }}/dist/cli.js" ]; then
-          CMD=(node "${{ github.action_path }}/dist/cli.js")
+        # dist/ is gitignored, so a tag checkout of this action does not contain
+        # dist/cli.js. Build it on the runner instead of requiring a published
+        # npm package (which does not exist until the release job finishes).
+        ACTION_PATH="${{ github.action_path }}"
+        if [ -f "$ACTION_PATH/dist/cli.js" ]; then
+          CLI="$ACTION_PATH/dist/cli.js"
         else
-          CMD=(npx -y @friedcode/code-gate)
+          BUILD_DIR="${RUNNER_TEMP}/code-gate-build"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$BUILD_DIR"
+          cp -a "$ACTION_PATH"/. "$BUILD_DIR"/
+          (
+            cd "$BUILD_DIR"
+            npm ci
+            npm run compile
+          )
+          CLI="$BUILD_DIR/dist/cli.js"
         fi
+        CMD=(node "$CLI")
 
         set +e
         if [ "$INPUT_FORMAT" = "sarif" ]; then

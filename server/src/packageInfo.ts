@@ -167,55 +167,158 @@ function walkAncestors(startDir: string): WalkResult {
   return { pkgPaths, tsconfigPath };
 }
 
-function extractTsconfigAliases(tsconfigPath: string, data: unknown): string[] {
+interface TsconfigFile {
+  filePath: string;
+  data: unknown;
+}
+
+function compilerOptionsOf(data: unknown): Record<string, unknown> | undefined {
+  if (!data || typeof data !== 'object') {
+    return undefined;
+  }
+  const compilerOptions = (data as Record<string, unknown>).compilerOptions;
+  if (!compilerOptions || typeof compilerOptions !== 'object') {
+    return undefined;
+  }
+  return compilerOptions as Record<string, unknown>;
+}
+
+function extendsList(data: unknown): string[] {
   if (!data || typeof data !== 'object') {
     return [];
   }
-  const obj = data as Record<string, unknown>;
-  const compilerOptions =
-    obj.compilerOptions && typeof obj.compilerOptions === 'object'
-      ? (obj.compilerOptions as Record<string, unknown>)
-      : undefined;
-  if (!compilerOptions) {
+  const value = (data as Record<string, unknown>).extends;
+  if (typeof value === 'string' && value.trim() !== '') {
+    return [value.trim()];
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map(item => item.trim());
+  }
+  return [];
+}
+
+/** Resolve a tsconfig `extends` spec to a file, including a chain of relative paths. */
+function resolveExtendsSpec(fromFile: string, spec: string): string | undefined {
+  const candidates: string[] = [];
+  if (spec.startsWith('.') || path.isAbsolute(spec)) {
+    const abs = path.resolve(path.dirname(fromFile), spec);
+    candidates.push(abs);
+    if (!abs.endsWith('.json')) {
+      candidates.push(`${abs}.json`);
+    }
+  } else {
+    let dir = path.dirname(fromFile);
+    for (;;) {
+      const base = path.join(dir, 'node_modules', spec);
+      candidates.push(base);
+      if (!base.endsWith('.json')) {
+        candidates.push(`${base}.json`);
+        candidates.push(path.join(base, 'tsconfig.json'));
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        break;
+      }
+      dir = parent;
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Configs from the base of the `extends` chain to `entry` itself.
+ * TypeScript replaces `paths` / `baseUrl` when a closer config sets them,
+ * so callers apply this list in order. Cycles are ignored.
+ */
+function collectTsconfigChain(entry: string, stack: string[] = []): TsconfigFile[] {
+  const resolved = path.resolve(entry);
+  if (stack.includes(resolved)) {
     return [];
+  }
+  const parsed = readJsonCached(resolved, true);
+  if (!parsed.ok) {
+    return [];
+  }
+  const nextStack = [...stack, resolved];
+  const bases: TsconfigFile[] = [];
+  for (const spec of extendsList(parsed.data)) {
+    const next = resolveExtendsSpec(resolved, spec);
+    if (next) {
+      bases.push(...collectTsconfigChain(next, nextStack));
+    }
+  }
+  return [...bases, { filePath: resolved, data: parsed.data }];
+}
+
+function addBaseUrlPrefixes(prefixes: Set<string>, baseDir: string): void {
+  try {
+    if (!existsSync(baseDir) || !statSync(baseDir).isDirectory()) {
+      return;
+    }
+    for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        prefixes.add(entry.name);
+      } else if (
+        entry.isFile() &&
+        /\.(?:[cm]?[jt]sx?)$/.test(entry.name) &&
+        !/\.d\.[cm]?ts$/.test(entry.name)
+      ) {
+        prefixes.add(entry.name.replace(/\.(?:[cm]?[jt]sx?)$/, ''));
+      }
+    }
+  } catch {
+    // Ignore unreadable baseUrl directory.
+  }
+}
+
+function aliasesFromTsconfig(tsconfigPath: string): { prefixes: string[]; files: string[] } {
+  const chain = collectTsconfigChain(tsconfigPath);
+  const files = chain.length > 0 ? chain.map(cfg => cfg.filePath) : [path.resolve(tsconfigPath)];
+  let paths: Record<string, unknown> | undefined;
+  let baseUrlDir: string | undefined;
+
+  for (const cfg of chain) {
+    const compilerOptions = compilerOptionsOf(cfg.data);
+    if (!compilerOptions) {
+      continue;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(compilerOptions, 'paths') &&
+      compilerOptions.paths &&
+      typeof compilerOptions.paths === 'object'
+    ) {
+      paths = compilerOptions.paths as Record<string, unknown>;
+    }
+    if (typeof compilerOptions.baseUrl === 'string' && compilerOptions.baseUrl.trim() !== '') {
+      baseUrlDir = path.resolve(path.dirname(cfg.filePath), compilerOptions.baseUrl);
+    }
   }
 
   const prefixes = new Set<string>();
-
-  if (compilerOptions.paths && typeof compilerOptions.paths === 'object') {
-    for (const pattern of Object.keys(compilerOptions.paths as Record<string, unknown>)) {
+  if (paths) {
+    for (const pattern of Object.keys(paths)) {
       const prefix = pattern.replace(/\*.*$/, '');
       if (prefix) {
         prefixes.add(prefix);
       }
     }
   }
-
-  if (typeof compilerOptions.baseUrl === 'string' && compilerOptions.baseUrl.trim() !== '') {
-    const baseDir = path.resolve(path.dirname(tsconfigPath), compilerOptions.baseUrl);
-    try {
-      if (existsSync(baseDir) && statSync(baseDir).isDirectory()) {
-        for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
-          if (entry.name.startsWith('.') || entry.name === 'node_modules') {
-            continue;
-          }
-          if (entry.isDirectory()) {
-            prefixes.add(entry.name);
-          } else if (
-            entry.isFile() &&
-            /\.(?:[cm]?[jt]sx?)$/.test(entry.name) &&
-            !/\.d\.[cm]?ts$/.test(entry.name)
-          ) {
-            prefixes.add(entry.name.replace(/\.(?:[cm]?[jt]sx?)$/, ''));
-          }
-        }
-      }
-    } catch {
-      // Ignore unreadable baseUrl directory.
-    }
+  if (baseUrlDir) {
+    addBaseUrlPrefixes(prefixes, baseUrlDir);
   }
-
-  return Array.from(prefixes);
+  return { prefixes: Array.from(prefixes), files };
 }
 
 /**
@@ -233,7 +336,8 @@ export function loadPackageContext(filePath: string): PackageContext | undefined
     return undefined;
   }
 
-  const allPaths = tsconfigPath ? [...pkgPaths, tsconfigPath] : [...pkgPaths];
+  const aliasInfo = tsconfigPath ? aliasesFromTsconfig(tsconfigPath) : undefined;
+  const allPaths = aliasInfo ? [...pkgPaths, ...aliasInfo.files] : [...pkgPaths];
   const mtimes: number[] = [];
   for (const p of allPaths) {
     try {
@@ -286,13 +390,7 @@ export function loadPackageContext(filePath: string): PackageContext | undefined
     }
   }
 
-  let pathAliasPrefixes: string[] = [];
-  if (tsconfigPath) {
-    const parsedTs = readJsonCached(tsconfigPath, true);
-    if (parsedTs.ok) {
-      pathAliasPrefixes = extractTsconfigAliases(tsconfigPath, parsedTs.data);
-    }
-  }
+  const pathAliasPrefixes = aliasInfo?.prefixes ?? [];
 
   const context: PackageContext = {
     declaredPackages,

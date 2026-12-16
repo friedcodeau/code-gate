@@ -6,6 +6,7 @@
   "publisher": "friedcode",
   "author": "ithadu",
   "license": "MIT",
+  "private": true,
   "keywords": [
     "ai",
     "code review",
@@ -35,7 +36,10 @@
     "onLanguage:typescript",
     "onLanguage:javascript",
     "onLanguage:typescriptreact",
-    "onLanguage:javascriptreact"
+    "onLanguage:javascriptreact",
+    "onLanguage:json",
+    "onLanguage:jsonc",
+    "workspaceContains:package.json"
   ],
   "main": "./dist/client.js",
   "icon": "images/icon.png",
@@ -134,7 +138,8 @@
     "test": "node esbuild.js --test && node --test dist/checks.test.js",
     "audit": "node dist/cli.js",
     "build:npm": "node scripts/build-npm-pkg.js",
-    "package": "NODE_ENV=production vsce package --no-dependencies"
+    "package": "NODE_ENV=production vsce package --no-dependencies",
+    "prepublishOnly": "node -e \"console.error('Refusing to npm-publish the extension root. The name ai-quality-gate belongs to another project. The CLI is published from dist-npm as @friedcode/code-gate.'); process.exit(1)\""
   },
   "dependencies": {
     "@typescript-eslint/typescript-estree": "^7.1.0",

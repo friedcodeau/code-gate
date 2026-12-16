@@ -504,6 +504,25 @@ async function runWithConcurrency<T, R>(
 }
 
 /**
+ * Audit newly added dependencies in a `package.json` document.
+ * `baselinePkgJson` is the previous text (git HEAD, or undefined for a new
+ * file). Offline mode and network failures return no findings.
+ * Shared by the CLI, agent hooks, and the editor language server.
+ */
+export async function auditPackageJsonSlopsquat(
+  baselinePkgJson: string | undefined,
+  currentPkgJson: string,
+  opts: SlopsquatOptions = {}
+): Promise<Finding[]> {
+  if (opts.offline) {
+    return [];
+  }
+  const allow = new Set(opts.allowPackages ?? []);
+  const added = extractAddedDependencies(baselinePkgJson, currentPkgJson, allow);
+  return checkPackagesSlopsquat(added, opts);
+}
+
+/**
  * Audit a list of npm package names (with optional line/column locations)
  * against the npm registry + downloads API for slopsquatting risk.
  * Fails open on network errors or when `opts.offline` is true.

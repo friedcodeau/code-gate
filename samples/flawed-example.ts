@@ -1,9 +1,10 @@
-// A small utility module with several deliberately-planted issues for testing
-// the AI Quality Gate's semantic (LLM) layer.
+// A small utility module with deliberately planted issues.
 //
-// None of these are catchable by the local regex/AST checks — there are no
-// hardcoded secrets and no repeated lines — so any finding the gate reports on
-// this file must have come from the LLM. That makes it a clean end-to-end test.
+// The `as any` cast is reported by the local AI-cheat rule (`ai-cheat/as-any`).
+// The other issues — a hallucinated Array method, an off-by-one loop, an
+// inverted condition, and a fetch that ignores the response status — are not
+// caught by the local regex or AST checks. There are no hardcoded secrets and
+// no repeated lines, so findings on those other issues come from the LLM layer.
 
 export function deduplicate(items: number[]): number[] {
   // Hallucinated API: Array.prototype.removeDuplicates() does not exist.

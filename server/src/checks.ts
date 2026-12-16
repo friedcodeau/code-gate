@@ -34,18 +34,77 @@ export interface RepetitionFinding {
 interface SecretPattern {
   name: string;
   re: RegExp;
+  /**
+   * `stripe` — distinctive `sk_`/`rk_` + `live`/`test` prefix; require a digit.
+   * `hyphenated` — `sk-` tokens that contain a hyphen or underscore. These also
+   * have to look generated (mixed case, several digits, high entropy) so a
+   * kebab-case identifier is not reported as a key.
+   */
+  shape?: 'stripe' | 'hyphenated';
 }
 
+// Phrases that show up in docs and placeholders, not in generated credentials.
+const OBVIOUS_PLACEHOLDER_RE =
+  /your|changeme|placeholder|dummy|example|not[-_]?a[-_]?real|insert[-_ ]?key|xxxx+/i;
+
 // Conservative, well-known credential shapes. Kept specific to avoid flagging
-// ordinary identifiers as secrets.
+// ordinary identifiers as secrets. Patterns run on the raw text, so a match
+// does not depend on the variable name or on whether the value is quoted.
 const SECRET_PATTERNS: SecretPattern[] = [
-  { name: 'OpenAI key', re: /sk-[a-zA-Z0-9]{20,}/g },
-  { name: 'GitHub token', re: /gh[pousr]_[A-Za-z0-9]{36,}/g },
-  { name: 'AWS access key id', re: /AKIA[0-9A-Z]{16}/g },
-  { name: 'Slack token', re: /xox[baprs]-[A-Za-z0-9-]{10,}/g },
-  { name: 'Google API key', re: /AIza[0-9A-Za-z_-]{35}/g },
+  // Stripe secret and restricted keys: sk_live_, sk_test_, rk_live_, rk_test_.
+  {
+    name: 'Stripe key',
+    re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g,
+    shape: 'stripe',
+  },
+  // Anthropic: sk-ant-api03-..., sk-ant-admin..., including hyphens/underscores.
+  {
+    name: 'Anthropic key',
+    re: /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
+    shape: 'hyphenated',
+  },
+  // OpenAI project / service-account / admin keys and other sk- tokens whose
+  // body contains a hyphen or underscore (sk-proj-..., sk-svcacct-..., sk-ab_cd...).
+  {
+    name: 'OpenAI key',
+    re: /\bsk-[A-Za-z0-9]{2,32}[-_][A-Za-z0-9][A-Za-z0-9_-]{15,}/g,
+    shape: 'hyphenated',
+  },
+  // Classic OpenAI secret keys: sk- followed by a long alphanumeric run.
+  { name: 'OpenAI key', re: /\bsk-[A-Za-z0-9]{20,}\b/g },
+  { name: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g },
+  { name: 'AWS access key id', re: /\bAKIA[0-9A-Z]{16}\b/g },
+  { name: 'Slack token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
+  { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { name: 'private key block', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g },
 ];
+
+function digitCount(s: string): number {
+  return (s.match(/[0-9]/g) ?? []).length;
+}
+
+/**
+ * Reject kebab-case phrases and documentation placeholders. Real provider
+ * keys of these shapes mix case and digits and have high character entropy.
+ */
+function isLikelyGeneratedKey(token: string, shape: 'stripe' | 'hyphenated'): boolean {
+  if (OBVIOUS_PLACEHOLDER_RE.test(token) || !/[0-9]/.test(token)) {
+    return false;
+  }
+  if (shape === 'stripe') {
+    return true;
+  }
+  return /[a-z]/.test(token) && /[A-Z]/.test(token) && digitCount(token) >= 3 && shannonEntropy(token) >= 4;
+}
+
+function overlapsSpan(start: number, end: number, existing: SecretFinding[]): boolean {
+  for (const item of existing) {
+    if (start < item.end && item.start < end) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** Scan text for hardcoded credentials (built-in + optional custom patterns). */
 export function scanSecrets(
@@ -63,19 +122,30 @@ export function scanSecrets(
       }
     }
   }
-  for (const { name, re } of allPatterns) {
+  for (const { name, re, shape } of allPatterns) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-      findings.push({
-        start: m.index,
-        end: m.index + m[0].length,
-        message: `AI Quality Gate: Possible hardcoded secret (${name}). Do not commit AI-generated credentials — move it to an environment variable.`,
-      });
       // Guard against a zero-width match causing an infinite loop.
       if (m[0].length === 0) {
         re.lastIndex++;
+        continue;
       }
+      if (shape && !isLikelyGeneratedKey(m[0], shape)) {
+        continue;
+      }
+      const start = m.index;
+      const end = m.index + m[0].length;
+      // A more specific pattern (Stripe, Anthropic) is listed before the
+      // generic sk- patterns, so the first match keeps its provider name.
+      if (overlapsSpan(start, end, findings)) {
+        continue;
+      }
+      findings.push({
+        start,
+        end,
+        message: `AI Quality Gate: Possible hardcoded secret (${name}). Do not commit AI-generated credentials — move it to an environment variable.`,
+      });
     }
   }
   return findings;

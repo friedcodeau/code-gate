@@ -75,6 +75,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
       { scheme: 'file', language: 'javascript' },
       { scheme: 'file', language: 'typescriptreact' },
       { scheme: 'file', language: 'javascriptreact' },
+      { scheme: 'file', language: 'json', pattern: '**/package.json' },
+      { scheme: 'file', language: 'jsonc', pattern: '**/package.json' },
     ],
   };
 

@@ -10,10 +10,7 @@ import { runHookCli } from './hooks';
 import { runInitCli } from './init';
 import { callLlm, LlmProvider } from './llm';
 import { loadPackageContext } from './packageInfo';
-import {
-  checkPackagesSlopsquat,
-  extractAddedDependencies,
-} from './slopsquat';
+import { auditPackageJsonSlopsquat, checkPackagesSlopsquat } from './slopsquat';
 import {
   parseArgs,
   CliOptions,
@@ -236,8 +233,7 @@ async function auditFile(
     const baseline = opts.all
       ? undefined
       : readBaselineContent(target, repoRoot, baselineRef);
-    const added = extractAddedDependencies(baseline, content, new Set(config.allowPackages));
-    const slopFindings = await checkPackagesSlopsquat(added, {
+    const slopFindings = await auditPackageJsonSlopsquat(baseline, content, {
       minAgeDays: config.slopsquat.minAgeDays,
       minWeeklyDownloads: config.slopsquat.minWeeklyDownloads,
       flagInstallScripts: config.slopsquat.flagInstallScripts,

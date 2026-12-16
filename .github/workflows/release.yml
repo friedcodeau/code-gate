@@ -1,5 +1,24 @@
 name: Release
 
+# Publishes one version to the VS Code Marketplace, Open VSX, and npm, then
+# creates the GitHub Release. Nothing is published until every prerequisite
+# below succeeds. A later target failing does not skip the rest silently:
+# the job fails, and re-running it skips versions that already landed
+# (`--skip-duplicate` / "already published") so the version is not stuck.
+#
+# Manual prerequisites (the workflow cannot create these):
+# 1. Create the Open VSX namespace `friedcode` at
+#    https://open-vsx.org/user-settings/namespaces
+#    The public id must match package.json `"publisher"`.
+# 2. Add repository Actions secrets:
+#    - VSCE_PAT  — Marketplace PAT with publish rights for publisher `friedcode`
+#    - OVSX_PAT  — Open VSX access token that can publish to namespace `friedcode`
+#    - NPM_TOKEN — npm token that can publish `@friedcode/code-gate`
+# 3. Push a tag `vX.Y.Z` that matches package.json `version`. Do not publish
+#    the extension root to npm; it is `"private": true`. The CLI is published
+#    from dist-npm as `@friedcode/code-gate`. The root `prepublishOnly` script
+#    refuses `npm publish` of `ai-quality-gate`.
+
 on:
   push:
     tags:
@@ -20,14 +39,34 @@ jobs:
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Verify tag matches package.json version
+      - name: Require publish tokens before doing anything else
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${VSCE_PAT:-}" ] || missing+=("VSCE_PAT")
+          [ -n "${OVSX_PAT:-}" ] || missing+=("OVSX_PAT")
+          [ -n "${NPM_TOKEN:-}" ] || missing+=("NPM_TOKEN")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "Refusing to release. Missing Actions secrets: ${missing[*]}"
+            echo "Set VSCE_PAT, OVSX_PAT, and NPM_TOKEN, and create the Open VSX namespace 'friedcode', then re-run."
+            exit 1
+          fi
+
+      - name: Verify tag matches package.json version
+        id: version
+        run: |
+          set -euo pipefail
           TAG_VER="${GITHUB_REF_NAME#v}"
           PKG_VER=$(node -p "require('./package.json').version")
           if [ "$TAG_VER" != "$PKG_VER" ]; then
             echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG_VER"
             exit 1
           fi
+          echo "version=$PKG_VER" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
 
@@ -46,34 +85,76 @@ jobs:
       - name: Build npm package
         run: npm run build:npm
 
+      - name: Verify Marketplace token
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx @vscode/vsce verify-pat friedcode -p "$VSCE_PAT"
+
+      - name: Verify Open VSX namespace and token
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          ns_file=$(mktemp)
+          ns_status=$(curl -sS -o "$ns_file" -w "%{http_code}" https://open-vsx.org/api/friedcode)
+          if [ "$ns_status" != "200" ]; then
+            echo "Open VSX namespace 'friedcode' is not publishable (HTTP ${ns_status})."
+            echo "Create it at https://open-vsx.org/user-settings/namespaces before tagging a release."
+            cat "$ns_file"
+            exit 1
+          fi
+          pat_file=$(mktemp)
+          pat_status=$(curl -sS -o "$pat_file" -w "%{http_code}" \
+            -H "Authorization: Bearer ${OVSX_PAT}" \
+            https://open-vsx.org/api/friedcode/verify-pat)
+          if [ "$pat_status" != "200" ]; then
+            echo "OVSX_PAT cannot publish to namespace 'friedcode' (HTTP ${pat_status})."
+            cat "$pat_file"
+            exit 1
+          fi
+
+      - name: Verify npm token can publish the CLI package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm whoami --registry https://registry.npmjs.org
+          version="${{ steps.version.outputs.version }}"
+          if npm view "@friedcode/code-gate@${version}" version >/dev/null 2>&1; then
+            echo "@friedcode/code-gate@${version} is already on npm; publish will be skipped."
+          else
+            npm publish ./dist-npm --dry-run --access public
+          fi
+
       - name: Publish to VS Code Marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -n "${VSCE_PAT:-}" ]; then
-            npx @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT"
-          else
-            echo "VSCE_PAT not set; skipping VS Code Marketplace publish."
-          fi
+        run: npx @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT" --skip-duplicate
 
       - name: Publish to Open VSX
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          if [ -n "${OVSX_PAT:-}" ]; then
-            npx --yes ovsx publish *.vsix -p "$OVSX_PAT"
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          status=$(curl -sS -o /dev/null -w "%{http_code}" \
+            "https://open-vsx.org/api/friedcode/ai-quality-gate/${version}")
+          if [ "$status" = "200" ]; then
+            echo "Open VSX friedcode.ai-quality-gate@${version} is already published."
           else
-            echo "OVSX_PAT not set; skipping Open VSX publish."
+            npx --yes ovsx publish *.vsix -p "$OVSX_PAT"
           fi
 
       - name: Publish CLI to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
-            npm publish ./dist-npm --access public
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          if npm view "@friedcode/code-gate@${version}" version >/dev/null 2>&1; then
+            echo "@friedcode/code-gate@${version} is already published."
           else
-            echo "NPM_TOKEN not set; skipping npm publish."
+            npm publish ./dist-npm --access public
           fi
 
       - name: Create GitHub Release

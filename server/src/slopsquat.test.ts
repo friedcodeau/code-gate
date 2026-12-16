@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  auditPackageJsonSlopsquat,
   checkPackagesSlopsquat,
   extractAddedDependencies,
   extractNpmInstallPackages,
@@ -175,5 +176,40 @@ test('checkPackagesSlopsquat flags 404, fresh/low-dl, install-script, and no-rep
   } finally {
     await srv.close();
     fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('auditPackageJsonSlopsquat is the editor/CLI package.json check: new deps only, fail-open offline and when the registry is down', async () => {
+  const srv = await startMockRegistry();
+  try {
+    const baseline = JSON.stringify({ dependencies: { 'popular-pkg': '^1.0.0' } });
+    const current = JSON.stringify({
+      dependencies: { 'popular-pkg': '^1.0.0', 'ghost-hallucinated-pkg': '^1.0.0' },
+    });
+    const findings = await auditPackageJsonSlopsquat(baseline, current, {
+      registryUrl: srv.url,
+      downloadsUrl: srv.url,
+      cachePath: null,
+    });
+    assert.equal(findings.length, 1);
+    assert.match(findings[0].message, /ghost-hallucinated-pkg/);
+    assert.equal(findings[0].ruleId, 'slopsquat/npm');
+
+    const offline = await auditPackageJsonSlopsquat(undefined, current, {
+      offline: true,
+      registryUrl: srv.url,
+      cachePath: null,
+    });
+    assert.equal(offline.length, 0);
+
+    const down = await auditPackageJsonSlopsquat(undefined, current, {
+      registryUrl: 'http://127.0.0.1:9',
+      downloadsUrl: 'http://127.0.0.1:9',
+      timeoutMs: 200,
+      cachePath: null,
+    });
+    assert.equal(down.length, 0);
+  } finally {
+    await srv.close();
   }
 });
