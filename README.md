@@ -230,11 +230,16 @@ The job publishes nothing until every check below succeeds:
 
 1. Create the Open VSX namespace `friedcode` at <https://open-vsx.org/user-settings/namespaces>.
    The namespace does not exist until someone creates it; the workflow only verifies it.
-2. Add GitHub Actions secrets on `friedcodeau/code-gate`:
-   - `VSCE_PAT` — VS Code Marketplace token with publish rights for publisher `friedcode`
-   - `OVSX_PAT` — Open VSX token that can publish to namespace `friedcode`
-3. Push the tag. The job checks the tag, the test suite, `vsce verify-pat`, the Open VSX
-   namespace, and `OVSX_PAT` before any upload. `NPM_TOKEN` is not required.
+2. On the VS Code Marketplace, add a Trusted Publishing policy for publisher `friedcode`,
+   repository `friedcodeau/code-gate`, and workflow `.github/workflows/release.yml`.
+   The release job requests an OpenID Connect token (`permissions: id-token: write`) and
+   runs `npx @vscode/vsce publish --packagePath *.vsix --oidc --skip-duplicate`.
+   There is no `VSCE_PAT`. Azure DevOps personal access tokens are not used.
+3. Add the GitHub Actions secret `OVSX_PAT` — an Open VSX token that can publish to
+   namespace `friedcode`.
+4. Push the tag. The job checks the tag, the test suite, that this job can request a
+   Marketplace OIDC token, the Open VSX namespace, and `OVSX_PAT` before any upload.
+   `NPM_TOKEN` is not required.
 
 If a publish step fails after an earlier registry accepted the version, re-run the failed
 workflow. Marketplace publish uses `--skip-duplicate`, and Open VSX skips a version that

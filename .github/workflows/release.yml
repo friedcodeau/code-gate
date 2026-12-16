@@ -9,13 +9,14 @@ name: Release
 # so the version is not stuck.
 #
 # Manual prerequisites (the workflow cannot create these):
-# 1. Create the Open VSX namespace `friedcode` at
+# 1. On the VS Code Marketplace, add a Trusted Publishing policy for publisher
+#    `friedcode`, this repository, and workflow file `.github/workflows/release.yml`.
+#    Publishing uses OpenID Connect (`vsce publish --oidc`). There is no VSCE_PAT.
+# 2. Create the Open VSX namespace `friedcode` at
 #    https://open-vsx.org/user-settings/namespaces
 #    The public id must match package.json `"publisher"`.
-# 2. Add repository Actions secrets:
-#    - VSCE_PAT — Marketplace PAT with publish rights for publisher `friedcode`
-#    - OVSX_PAT — Open VSX access token that can publish to namespace `friedcode`
-# 3. Push a tag `vX.Y.Z` that matches package.json `version`.
+# 3. Add the repository Actions secret OVSX_PAT (publish rights for that namespace).
+# 4. Push a tag `vX.Y.Z` that matches package.json `version`.
 #
 # npm publish is off. `@friedcode/code-gate` is not published. To turn it back
 # on later, set the Actions variable PUBLISH_NPM to the string true and add
@@ -31,36 +32,40 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
+      # @vscode/vsce 4.1.1 (Trusted Publishing / --oidc) requires Node >= 22.
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 
       - name: Require publish tokens before doing anything else
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           PUBLISH_NPM: ${{ vars.PUBLISH_NPM }}
         run: |
           set -euo pipefail
           missing=()
-          [ -n "${VSCE_PAT:-}" ] || missing+=("VSCE_PAT")
           [ -n "${OVSX_PAT:-}" ] || missing+=("OVSX_PAT")
           if [ "${PUBLISH_NPM:-}" = "true" ] && [ -z "${NPM_TOKEN:-}" ]; then
             missing+=("NPM_TOKEN")
           fi
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "Refusing to release. Missing Actions secrets: ${missing[*]}"
-            echo "Set VSCE_PAT and OVSX_PAT, and create the Open VSX namespace 'friedcode', then re-run."
+            echo "Set OVSX_PAT and create the Open VSX namespace 'friedcode', then re-run."
+            echo "VS Code Marketplace publishing uses Trusted Publishing (OIDC), not VSCE_PAT."
             if [ "${PUBLISH_NPM:-}" = "true" ]; then
               echo "PUBLISH_NPM is true, so NPM_TOKEN is also required."
             else
@@ -71,7 +76,7 @@ jobs:
           if [ "${PUBLISH_NPM:-}" = "true" ]; then
             echo "npm publish is enabled (PUBLISH_NPM=true)."
           else
-            echo "npm publish is off. Marketplace and Open VSX only."
+            echo "npm publish is off. Marketplace (OIDC) and Open VSX only."
           fi
 
       - name: Verify tag matches package.json version
@@ -105,10 +110,38 @@ jobs:
         if: vars.PUBLISH_NPM == 'true'
         run: npm run build:npm
 
-      - name: Verify Marketplace token
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx @vscode/vsce verify-pat friedcode -p "$VSCE_PAT"
+      - name: Verify Marketplace trusted publishing
+        run: |
+          set -euo pipefail
+          publisher=$(node -p "require('./package.json').publisher")
+          if [ "$publisher" != "friedcode" ]; then
+            echo "package.json publisher is '${publisher}', expected 'friedcode'."
+            exit 1
+          fi
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "Refusing to release. This job cannot request a GitHub OIDC token."
+            echo "The release job needs permissions: id-token: write, and a Marketplace Trusted Publishing policy for .github/workflows/release.yml."
+            exit 1
+          fi
+          token_url=$(python3 - << 'PY'
+          import os
+          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+          parts = urlsplit(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"])
+          query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "audience"]
+          query.append(("audience", "marketplace.visualstudio.com"))
+          print(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)))
+          PY
+          )
+          # Prove id-token: write works. Do not print the JWT. vsce exchanges it at publish time.
+          status=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "$token_url")
+          if [ "$status" != "200" ]; then
+            echo "GitHub refused the Marketplace OIDC token request (HTTP ${status})."
+            echo "Confirm permissions: id-token: write on this job."
+            exit 1
+          fi
+          echo "Marketplace trusted publishing preflight ok for publisher ${publisher} (OIDC token request succeeded)."
 
       - name: Verify Open VSX namespace and token
         env:
@@ -150,9 +183,12 @@ jobs:
           fi
 
       - name: Publish to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT" --skip-duplicate
+        run: |
+          set -euo pipefail
+          # Do not read VSCE_PAT. vsce treats that environment variable as --pat,
+          # which cannot be combined with --oidc.
+          unset VSCE_PAT
+          npx @vscode/vsce publish --packagePath *.vsix --oidc --skip-duplicate
 
       - name: Publish to Open VSX
         env:
