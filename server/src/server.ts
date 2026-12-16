@@ -24,6 +24,7 @@ import {
 } from './checks';
 import {
   applyConfigAndSuppressions,
+  CodeGateConfig,
   DEFAULT_CONFIG,
   isFileIgnored,
   loadConfig,
@@ -31,6 +32,7 @@ import {
 import { callLlmDetailed, LlmProvider } from './llm';
 import { loadPackageContext } from './packageInfo';
 import { buildSecretQuickFixEdit } from './quickFix';
+import { auditPackageJsonSlopsquat } from './slopsquat';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents: TextDocuments<TextDocument> = new TextDocuments(TextDocument);
@@ -327,6 +329,13 @@ async function validateTextDocument(
     return;
   }
 
+  // package.json is the editor's slopsquat surface. It does not go through the
+  // JS/TS AST pipeline. The registry check is async and fail-open.
+  if (filePath && path.basename(filePath) === 'package.json') {
+    await publishPackageJsonDiagnostics(textDocument, myGeneration, text, config, settings);
+    return;
+  }
+
   // 1. Deterministic layer (local, fast) — single AST parse shared with the parseability gate.
   const pkgCtx = filePath ? loadPackageContext(filePath) : undefined;
   const localAudit = auditLocal(text, {
@@ -432,6 +441,76 @@ async function validateTextDocument(
   }
 
   connection.sendDiagnostics({ uri, diagnostics: scopedDiagnostics });
+}
+
+/**
+ * Newly added npm dependencies vs git HEAD. Does not block the editor: a
+ * registry timeout or offline failure publishes no slopsquat diagnostics.
+ * `changedLines` / `gitDiff` still hide findings outside the selected lines.
+ */
+async function publishPackageJsonDiagnostics(
+  textDocument: TextDocument,
+  myGeneration: number,
+  text: string,
+  config: CodeGateConfig,
+  settings: GateSettings
+): Promise<void> {
+  const uri = textDocument.uri;
+  if (!config.slopsquat.enabled) {
+    if (documentGenerations.get(uri) === myGeneration) {
+      connection.sendDiagnostics({ uri, diagnostics: [] });
+    }
+    return;
+  }
+
+  let findings: Finding[] = [];
+  try {
+    const gitBaseline = await getGitHeadContent(uri);
+    if (documentGenerations.get(uri) !== myGeneration) {
+      return;
+    }
+    const raw = await auditPackageJsonSlopsquat(gitBaseline, text, {
+      minAgeDays: config.slopsquat.minAgeDays,
+      minWeeklyDownloads: config.slopsquat.minWeeklyDownloads,
+      flagInstallScripts: config.slopsquat.flagInstallScripts,
+      allowPackages: config.allowPackages,
+      logger: { warn: (msg: string) => connection.console.warn(msg) },
+    });
+    findings = applyConfigAndSuppressions(raw, text, config);
+  } catch (err: any) {
+    connection.console.warn(`[code-gate] Slopsquat check skipped (${err?.message ?? err})`);
+    findings = [];
+  }
+
+  if (documentGenerations.get(uri) !== myGeneration) {
+    return;
+  }
+
+  let lineBaseline: string | undefined;
+  if (settings.auditMode === 'changedLines') {
+    lineBaseline = documentBaselines.get(uri);
+  } else if (settings.auditMode === 'gitDiff') {
+    lineBaseline = await getGitHeadContent(uri);
+  }
+  const changedLines = lineBaseline !== undefined ? computeChangedLines(lineBaseline, text) : undefined;
+  const diagnostics = applyAuditScope(
+    findings.map(f => ({
+      severity: f.severity as DiagnosticSeverity,
+      range: {
+        start: { line: f.startLine, character: f.startChar },
+        end: { line: f.endLine, character: f.endChar },
+      },
+      message: f.message,
+      source: 'ai-quality-gate',
+      code: f.code,
+    })),
+    changedLines
+  );
+
+  if (documentGenerations.get(uri) !== myGeneration) {
+    return;
+  }
+  connection.sendDiagnostics({ uri, diagnostics });
 }
 
 function applyAuditScope(

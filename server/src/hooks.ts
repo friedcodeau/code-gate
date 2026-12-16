@@ -9,8 +9,8 @@ import { auditLocal, computeChangedLines, Finding } from './checks';
 import { applyConfigAndSuppressions, isFileIgnored, loadConfig } from './config';
 import { loadPackageContext } from './packageInfo';
 import {
+  auditPackageJsonSlopsquat,
   checkPackagesSlopsquat,
-  extractAddedDependencies,
   extractNpmInstallPackages,
   SlopsquatOptions,
 } from './slopsquat';
@@ -151,8 +151,7 @@ async function auditSingleFileForHook(
     if (opts.offline || opts.noSlopsquat || !config.slopsquat.enabled) {
       return [];
     }
-    const added = extractAddedDependencies(baseline, content, new Set(config.allowPackages));
-    const rawFindings = await checkPackagesSlopsquat(added, {
+    const rawFindings = await auditPackageJsonSlopsquat(baseline, content, {
       minAgeDays: config.slopsquat.minAgeDays,
       minWeeklyDownloads: config.slopsquat.minWeeklyDownloads,
       flagInstallScripts: config.slopsquat.flagInstallScripts,

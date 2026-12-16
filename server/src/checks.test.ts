@@ -42,6 +42,46 @@ test('scanSecrets matches provider patterns and ignores ordinary strings', () =>
   assert.ok(f[0].end > f[0].start);
 });
 
+test('scanSecrets catches modern provider keys in any quoting context and skips phrases', () => {
+  // Synthetic stand-ins. Not real credentials.
+  const keys: Array<{ token: string; provider: string }> = [
+    { token: 'sk-proj-Ab3xQ9mZ2pL7nR4tY8wC6vH1kSdFgJ5', provider: 'OpenAI key' },
+    { token: 'sk-proj-Ab3x_Q9mZ2pL7nR4tY8wC6vH1kSdFgJ5', provider: 'OpenAI key' },
+    { token: 'sk-svcacct-Ab3xQ9mZ2pL7nR4tY8wC6vH1kSdFgJ5', provider: 'OpenAI key' },
+    { token: 'sk-ant-api03-Ab3xQ9mZ2pL7nR4tY8wC6vH1kSdFgJ5qWe', provider: 'Anthropic key' },
+    { token: 'sk_live_51Ab3xQ9mZ2pL7nR4tY8wC', provider: 'Stripe key' },
+    { token: 'sk_test_51Ab3xQ9mZ2pL7nR4tY8wC', provider: 'Stripe key' },
+    { token: 'rk_live_51Ab3xQ9mZ2pL7nR4tY8wC', provider: 'Stripe key' },
+  ];
+
+  for (const { token, provider } of keys) {
+    const contexts = [
+      token,
+      `const greeting = "${token}";`,
+      `const stripe = '${token}';`,
+      'const apiKey = `' + token + '`;',
+      `const apiKey = process.env.OPENAI_API_KEY || "${token}";`,
+      `OPENAI_API_KEY=${token}`,
+      `{\n  "api_key": "${token}"\n}`,
+    ];
+    for (const text of contexts) {
+      const hits = scanSecrets(text);
+      assert.equal(hits.length, 1, `${provider} in ${text}`);
+      assert.match(hits[0].message, new RegExp(provider));
+    }
+    const local = collectLocalFindings(`const greeting = "${token}";\n`, { filePath: 'app.ts' });
+    const secrets = local.filter(f => f.code === 'secret');
+    assert.equal(secrets.length, 1, provider);
+    assert.equal(secrets[0].ruleId, 'secret/pattern');
+  }
+
+  assert.equal(scanSecrets('const task = "sk-user-profile-settings-page";').length, 0);
+  assert.equal(scanSecrets('const hint = "sk-proj-your-api-key-here";').length, 0);
+  assert.equal(scanSecrets('const mode = "sk_live_mode";').length, 0);
+  assert.equal(scanSecrets('const sample = "sk_test_placeholderkeyvalue123";').length, 0);
+  assert.equal(scanSecrets('const label = "sk-Hello-World-V2-More-Text";').length, 0);
+});
+
 test('scanEntropySecrets flags high-entropy credential assignments and skips placeholders/low-entropy', () => {
   assert.equal(
     scanEntropySecrets('const apiToken = "Zk9m2QxP7wLr4Nb8Vt1Yc6Hj3Fs0Dg5A";').length,

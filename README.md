@@ -18,19 +18,23 @@ reviewers.
   (`beforeShellExecution`, `afterFileEdit`), and **git pre-commit**. Blocks unsafe edits
   and malicious `npm install` commands *before* they execute and feeds concise fixes back
   to the agent.
-- 🛡️ **Real npm Slopsquatting Defense** — inspects newly added `package.json` dependencies
-  and shell `npm`/`pnpm`/`yarn`/`bun` install commands against the npm registry + weekly
-  downloads API to catch nonexistent packages, brand-new low-adoption packages, and
-  suspicious `preinstall`/`install`/`postinstall` scripts (fails open offline).
+- 🛡️ **Real npm Slopsquatting Defense** — the editor, CLI, hooks, and GitHub Action
+  inspect newly added `package.json` dependencies (and shell `npm`/`pnpm`/`yarn`/`bun`
+  install commands) against the npm registry + weekly downloads API to catch nonexistent
+  packages, brand-new low-adoption packages, and suspicious `preinstall`/`install`/`postinstall`
+  scripts. The registry check fails open when offline and does not block editing.
 - 🚫 **AI-Shortcut ("Cheat") & Weak-Security AST Rules** — catches newly introduced
   `@ts-ignore` / `@ts-nocheck` / bare `@ts-expect-error`, `as any` casts, blanket
   `eslint-disable`, skipped/focused tests (`.skip`, `.only`), `rejectUnauthorized: false`,
   `NODE_TLS_REJECT_UNAUTHORIZED = '0'`, `cors({ origin: '*' })`, `dangerouslySetInnerHTML`,
   dynamic `.innerHTML`, `eval()` / `new Function()`, interpolated/concatenated
   `exec`/`execSync`, silent empty `catch` blocks, and AI placeholder stubs.
-- 🔒 **Secret Detection + Quote-Aware Quick Fix** — flags provider credentials (OpenAI,
-  GitHub, AWS, Slack, Google, private keys) + high-entropy credential assignments, with a
-  one-click quote-aware `process.env.*` Quick Fix in the editor.
+- 🔒 **Secret Detection + Quote-Aware Quick Fix** — flags provider credentials wherever
+  they appear (classic and hyphenated OpenAI `sk-` / `sk-proj-` keys, Anthropic `sk-ant-`,
+  Stripe `sk_live_` / `sk_test_` / `rk_live_`, GitHub, AWS, Slack, Google, private keys),
+  including backtick strings, `process.env` fallbacks, unquoted `.env` lines, and JSON
+  `"api_key"` values, plus high-entropy credential assignments. Quote-aware
+  `process.env.*` Quick Fix in the editor.
 - 📦 **Monorepo & Alias-Aware Import Checks** — flags undeclared imports while honoring
   monorepo workspaces, `tsconfig.json`/`jsconfig.json` `paths` & `baseUrl`, `#` subpath
   imports, and Node builtins.
@@ -181,7 +185,7 @@ npm run package      # build publishable .vsix
 ## Architecture
 
 - [`client/src/extension.ts`](client/src/extension.ts) — thin LSP client + `SecretStorage` API key commands.
-- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, `.codegate.json` integration, LLM caching, Quick Fixes.
+- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, `package.json` slopsquat checks, `.codegate.json` integration, LLM caching, Quick Fixes.
 - [`server/src/cli.ts`](server/src/cli.ts) — headless CLI (`audit`, `init`, `hook`, `check-pkg`).
 - [`server/src/checks.ts`](server/src/checks.ts) — unified local analysis pipeline, secret/entropy/placeholder/repetition scanners.
 - [`server/src/astChecks.ts`](server/src/astChecks.ts) — `@typescript-eslint/typescript-estree` structural security & AI-cheat rules.
@@ -195,6 +199,27 @@ npm run package      # build publishable .vsix
 - [`server/src/report.ts`](server/src/report.ts) — CLI arg parser, exit-code logic, and Pretty / JSON / SARIF 2.1.0 formatters.
 - [`server/src/llm.ts`](server/src/llm.ts) — BYOK Claude / OpenAI / Gemini client.
 - [`action.yml`](action.yml) — reusable composite GitHub Action with SARIF upload.
+
+## Publishing
+
+The extension root is `"private": true` and `prepublishOnly` exits with an error, so `npm publish` in this repository is rejected (current npm only enforces `private` for workspaces).
+The release workflow publishes three artifacts from a `vX.Y.Z` tag that matches
+`package.json` `version`, and it publishes nothing until every check below succeeds:
+
+1. Create the Open VSX namespace `friedcode` at <https://open-vsx.org/user-settings/namespaces>.
+   The namespace does not exist until someone creates it; the workflow only verifies it.
+2. Add GitHub Actions secrets on `friedcodeau/code-gate`:
+   - `VSCE_PAT` — VS Code Marketplace token with publish rights for publisher `friedcode`
+   - `OVSX_PAT` — Open VSX token that can publish to namespace `friedcode`
+   - `NPM_TOKEN` — npm token that can publish `@friedcode/code-gate`
+3. Push the tag. The job checks the tag, the test suite, `vsce verify-pat`, the Open VSX
+   namespace, `OVSX_PAT`, and `npm whoami` / `npm publish --dry-run` before any upload.
+
+If a publish step fails after an earlier registry accepted the version, re-run the failed
+workflow. Marketplace publish uses `--skip-duplicate`, and Open VSX / npm skip a version
+that is already listed, so the version does not have to be bumped to finish the release.
+The CLI package published to npm is `@friedcode/code-gate` from `dist-npm`, not the
+unscoped name `ai-quality-gate`.
 
 ## License
 
