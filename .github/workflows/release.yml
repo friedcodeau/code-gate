@@ -1,23 +1,28 @@
 name: Release
 
-# Publishes one version to the VS Code Marketplace, Open VSX, and npm, then
-# creates the GitHub Release. Nothing is published until every prerequisite
-# below succeeds. A later target failing does not skip the rest silently:
-# the job fails, and re-running it skips versions that already landed
-# (`--skip-duplicate` / "already published") so the version is not stuck.
+# Publishes one version to the VS Code Marketplace and Open VSX, then creates
+# the GitHub Release. npm is not part of this release.
+#
+# Nothing is published until every prerequisite below succeeds. A later target
+# failing does not skip the rest silently: the job fails, and re-running it
+# skips versions that already landed (`--skip-duplicate` / "already published")
+# so the version is not stuck.
 #
 # Manual prerequisites (the workflow cannot create these):
 # 1. Create the Open VSX namespace `friedcode` at
 #    https://open-vsx.org/user-settings/namespaces
 #    The public id must match package.json `"publisher"`.
 # 2. Add repository Actions secrets:
-#    - VSCE_PAT  — Marketplace PAT with publish rights for publisher `friedcode`
-#    - OVSX_PAT  — Open VSX access token that can publish to namespace `friedcode`
-#    - NPM_TOKEN — npm token that can publish `@friedcode/code-gate`
-# 3. Push a tag `vX.Y.Z` that matches package.json `version`. Do not publish
-#    the extension root to npm; it is `"private": true`. The CLI is published
-#    from dist-npm as `@friedcode/code-gate`. The root `prepublishOnly` script
-#    refuses `npm publish` of `ai-quality-gate`.
+#    - VSCE_PAT — Marketplace PAT with publish rights for publisher `friedcode`
+#    - OVSX_PAT — Open VSX access token that can publish to namespace `friedcode`
+# 3. Push a tag `vX.Y.Z` that matches package.json `version`.
+#
+# npm publish is off. `@friedcode/code-gate` is not published. To turn it back
+# on later, set the Actions variable PUBLISH_NPM to the string true and add
+# the NPM_TOKEN secret (publish rights for @friedcode/code-gate). The steps
+# gated by that variable then verify the token and publish dist-npm. Do not
+# npm-publish the extension root; it is "private": true and prepublishOnly
+# refuses `npm publish` of ai-quality-gate.
 
 on:
   push:
@@ -44,16 +49,29 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PUBLISH_NPM: ${{ vars.PUBLISH_NPM }}
         run: |
           set -euo pipefail
           missing=()
           [ -n "${VSCE_PAT:-}" ] || missing+=("VSCE_PAT")
           [ -n "${OVSX_PAT:-}" ] || missing+=("OVSX_PAT")
-          [ -n "${NPM_TOKEN:-}" ] || missing+=("NPM_TOKEN")
+          if [ "${PUBLISH_NPM:-}" = "true" ] && [ -z "${NPM_TOKEN:-}" ]; then
+            missing+=("NPM_TOKEN")
+          fi
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "Refusing to release. Missing Actions secrets: ${missing[*]}"
-            echo "Set VSCE_PAT, OVSX_PAT, and NPM_TOKEN, and create the Open VSX namespace 'friedcode', then re-run."
+            echo "Set VSCE_PAT and OVSX_PAT, and create the Open VSX namespace 'friedcode', then re-run."
+            if [ "${PUBLISH_NPM:-}" = "true" ]; then
+              echo "PUBLISH_NPM is true, so NPM_TOKEN is also required."
+            else
+              echo "npm publish is skipped. Set Actions variable PUBLISH_NPM=true and secret NPM_TOKEN to enable it."
+            fi
             exit 1
+          fi
+          if [ "${PUBLISH_NPM:-}" = "true" ]; then
+            echo "npm publish is enabled (PUBLISH_NPM=true)."
+          else
+            echo "npm publish is off. Marketplace and Open VSX only."
           fi
 
       - name: Verify tag matches package.json version
@@ -82,7 +100,9 @@ jobs:
       - name: Package VSIX
         run: npm run package
 
+      # Opt-in only. Leave this step; it does not run unless PUBLISH_NPM=true.
       - name: Build npm package
+        if: vars.PUBLISH_NPM == 'true'
         run: npm run build:npm
 
       - name: Verify Marketplace token
@@ -113,7 +133,10 @@ jobs:
             exit 1
           fi
 
+      # Opt-in only. Runs before either marketplace upload so a bad npm token
+      # cannot leave a version published on one registry and not the other.
       - name: Verify npm token can publish the CLI package
+        if: vars.PUBLISH_NPM == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -145,7 +168,9 @@ jobs:
             npx --yes ovsx publish *.vsix -p "$OVSX_PAT"
           fi
 
+      # Opt-in only. Duplicate versions are skipped so a re-run can finish.
       - name: Publish CLI to npm
+        if: vars.PUBLISH_NPM == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |

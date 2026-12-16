@@ -52,11 +52,23 @@ Works on JavaScript / TypeScript, JSX / TSX, and `package.json`.
 
 ## Quick Start
 
-### 1. Guard your coding agents in one command
+`@friedcode/code-gate` is **not published to npm**. `npx @friedcode/code-gate` does not
+work. Use a local checkout for the CLI, and the editor extension from a marketplace
+or a VSIX you build yourself.
+
+### 1. Build the CLI and install hooks from a checkout
 
 ```bash
-npx @friedcode/code-gate init --all
+git clone https://github.com/friedcodeau/code-gate.git
+cd code-gate
+npm install
+npm run compile
+node dist/cli.js init --all
 ```
+
+`init` writes hook commands that call `npx -y @friedcode/code-gate`. Those commands
+will fail until the npm package exists. For a hook that works today, point it at
+this checkout instead, for example `node /absolute/path/to/code-gate/dist/cli.js`.
 
 This non-destructively configures:
 - `.claude/settings.json` — `PostToolUse` (`Edit|Write`), `PreToolUse` (`Bash` slopsquat block), and `Stop` hooks
@@ -104,21 +116,24 @@ jobs:
 
 ## CLI Usage
 
+Run the CLI from a checkout after `npm install` and `npm run compile`. There is no
+published npm package, so these commands use `node dist/cli.js` rather than `npx`.
+
 ```bash
 # Audit git diffs (default: working-tree vs HEAD)
-npx @friedcode/code-gate
-npx @friedcode/code-gate --staged
-npx @friedcode/code-gate --base origin/main
-npx @friedcode/code-gate --all src/app.ts --format sarif
+node dist/cli.js
+node dist/cli.js --staged
+node dist/cli.js --base origin/main
+node dist/cli.js --all src/app.ts --format sarif
 
 # Vet npm packages directly for slopsquatting risk
-npx @friedcode/code-gate check-pkg zod express
+node dist/cli.js check-pkg zod express
 
 # Install hooks & config
-npx @friedcode/code-gate init [--claude] [--cursor] [--pre-commit] [--config] [--all] [--force]
+node dist/cli.js init [--claude] [--cursor] [--pre-commit] [--config] [--all] [--force]
 
 # Run agent hook handler (reads JSON payload from stdin)
-npx @friedcode/code-gate hook <claude-post-edit|claude-pre-bash|claude-stop|cursor-pre-shell|cursor-after-edit>
+node dist/cli.js hook <claude-post-edit|claude-pre-bash|claude-stop|cursor-pre-shell|cursor-after-edit>
 ```
 
 Flags: `--all`, `--staged`, `--base <ref>`, `--config <path>`, `--no-secrets`,
@@ -178,7 +193,7 @@ npm install
 npm run compile      # build dist/
 npm run watch        # rebuild on change
 npm test             # run unit & CLI integration tests
-npm run build:npm    # build standalone @friedcode/code-gate package into dist-npm/
+npm run build:npm    # build a local @friedcode/code-gate folder into dist-npm/ (not published)
 npm run package      # build publishable .vsix
 ```
 
@@ -202,24 +217,33 @@ npm run package      # build publishable .vsix
 
 ## Publishing
 
-The extension root is `"private": true` and `prepublishOnly` exits with an error, so `npm publish` in this repository is rejected (current npm only enforces `private` for workspaces).
-The release workflow publishes three artifacts from a `vX.Y.Z` tag that matches
-`package.json` `version`, and it publishes nothing until every check below succeeds:
+A `vX.Y.Z` tag that matches `package.json` `version` publishes the extension to the
+**VS Code Marketplace** and **Open VSX**, then creates a GitHub Release with the VSIX.
+It does not publish to npm. `@friedcode/code-gate` is not on npm, and `npx` will not
+install it.
+
+The extension root is `"private": true` and `prepublishOnly` exits with an error, so
+`npm publish` in this repository is rejected (current npm only enforces `private` for
+workspaces). That protects the taken name `ai-quality-gate`.
+
+The job publishes nothing until every check below succeeds:
 
 1. Create the Open VSX namespace `friedcode` at <https://open-vsx.org/user-settings/namespaces>.
    The namespace does not exist until someone creates it; the workflow only verifies it.
 2. Add GitHub Actions secrets on `friedcodeau/code-gate`:
    - `VSCE_PAT` — VS Code Marketplace token with publish rights for publisher `friedcode`
    - `OVSX_PAT` — Open VSX token that can publish to namespace `friedcode`
-   - `NPM_TOKEN` — npm token that can publish `@friedcode/code-gate`
 3. Push the tag. The job checks the tag, the test suite, `vsce verify-pat`, the Open VSX
-   namespace, `OVSX_PAT`, and `npm whoami` / `npm publish --dry-run` before any upload.
+   namespace, and `OVSX_PAT` before any upload. `NPM_TOKEN` is not required.
 
 If a publish step fails after an earlier registry accepted the version, re-run the failed
-workflow. Marketplace publish uses `--skip-duplicate`, and Open VSX / npm skip a version
-that is already listed, so the version does not have to be bumped to finish the release.
-The CLI package published to npm is `@friedcode/code-gate` from `dist-npm`, not the
-unscoped name `ai-quality-gate`.
+workflow. Marketplace publish uses `--skip-duplicate`, and Open VSX skips a version that
+is already listed, so the version does not have to be bumped to finish the release.
+
+To publish the CLI to npm later, set the Actions variable `PUBLISH_NPM` to `true` and
+add an `NPM_TOKEN` secret that can publish `@friedcode/code-gate`. The release workflow
+then builds `dist-npm` and publishes that scoped package. Leave the variable unset to
+keep npm out of the release.
 
 ## License
 
