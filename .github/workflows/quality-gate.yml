@@ -27,12 +27,19 @@ jobs:
       - run: npm ci
       - run: npm run compile
 
-      # The test file intentionally contains fake secrets as fixtures, and the
-      # mock backend is legacy — both are excluded from the audit.
-      - name: Run gate (SARIF for inline annotations)
+      # Test files intentionally contain fake secrets as fixtures.
+      - name: Run gate (SARIF + enforce on errors)
+        id: gate
         run: |
-          FILES=$(git ls-files '*.ts' '*.js' | grep -v -E 'checks.test.ts|cloud-backend-mock')
-          node dist/cli.js --all $FILES --format sarif > results.sarif || true
+          mapfile -t FILES < <(git ls-files '*.ts' '*.js' | grep -v '\.test\.ts$')
+          set +e
+          node dist/cli.js --all --format sarif --fail-on error "${FILES[@]}" > results.sarif
+          status=$?
+          set -e
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ]; then
+            node dist/cli.js --all --fail-on error "${FILES[@]}" || true
+          fi
 
       - name: Upload SARIF
         if: always()
@@ -41,7 +48,6 @@ jobs:
         with:
           sarif_file: results.sarif
 
-      - name: Enforce gate (fail on errors)
-        run: |
-          FILES=$(git ls-files '*.ts' '*.js' | grep -v -E 'checks.test.ts|cloud-backend-mock')
-          node dist/cli.js --all $FILES --fail-on error
+      - name: Fail if gate failed
+        if: steps.gate.outputs.exit_code != '0'
+        run: exit "${{ steps.gate.outputs.exit_code }}"

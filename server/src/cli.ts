@@ -1,13 +1,19 @@
-// Headless CLI for CI / pre-commit gating. Reuses the exact same analysis logic
-// as the editor extension (collectLocalFindings, computeChangedLines, callLlm)
-// so the gate behaves identically in both places.
+// Headless CLI for coding-agent hooks, pre-commit, and CI gating. Reuses the
+// exact same analysis engine as the editor extension so results never drift.
 
 import { execFileSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { readFileSync, realpathSync } from 'fs';
 import * as path from 'path';
-import { collectLocalFindings, computeChangedLines, Finding } from './checks';
+import { auditLocal, computeChangedLines, Finding } from './checks';
+import { applyConfigAndSuppressions, isFileIgnored, loadConfig } from './config';
+import { runHookCli } from './hooks';
+import { runInitCli } from './init';
 import { callLlm, LlmProvider } from './llm';
-import { loadDeclaredPackages } from './packageInfo';
+import { loadPackageContext } from './packageInfo';
+import {
+  checkPackagesSlopsquat,
+  extractAddedDependencies,
+} from './slopsquat';
 import {
   parseArgs,
   CliOptions,
@@ -23,11 +29,14 @@ const AUDITABLE_EXTENSIONS = new Set([
   '.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs',
 ]);
 
+interface TargetFile {
+  displayPath: string;
+  absPath: string;
+  gitRelPath: string | undefined;
+}
+
 function gitSafe(args: string[]): string | undefined {
   try {
-    // stderr is ignored: a non-zero git exit (e.g. a new file absent from the
-    // baseline ref) is expected and handled by returning undefined, so its
-    // error text shouldn't pollute CI logs.
     return execFileSync('git', args, {
       encoding: 'utf8',
       maxBuffer: 50 * 1024 * 1024,
@@ -42,48 +51,112 @@ function splitLines(out: string | undefined): string[] {
   return (out ?? '').split('\n').map(l => l.trim()).filter(Boolean);
 }
 
-/** Resolve which files to audit based on the selection flags. */
-function resolveTargetFiles(opts: CliOptions): string[] {
-  if (opts.files.length > 0) {
-    return opts.files;
-  }
-  if (opts.staged) {
-    return splitLines(gitSafe(['diff', '--name-only', '--cached', '--diff-filter=ACMR']));
-  }
-  if (opts.base) {
-    return splitLines(gitSafe(['diff', '--name-only', '--diff-filter=ACMR', `${opts.base}...HEAD`]));
-  }
-  // Default: working-tree changes vs HEAD.
-  return splitLines(gitSafe(['diff', '--name-only', '--diff-filter=ACMR', 'HEAD']));
-}
+function resolveGitRelPath(repoRoot: string, absPath: string): string | undefined {
+  const computeRel = (root: string, target: string): string | undefined => {
+    const rel = path.relative(root, target);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      return undefined;
+    }
+    return rel.split(path.sep).join('/');
+  };
 
-/** The content to analyze for a file (index content in --staged mode, else disk). */
-function readAuditContent(file: string, opts: CliOptions): string | undefined {
-  if (opts.staged) {
-    return gitSafe(['show', `:${file}`]);
+  const direct = computeRel(repoRoot, absPath);
+  if (direct !== undefined) {
+    return direct;
   }
+
   try {
-    return readFileSync(file, 'utf8');
+    return computeRel(realpathSync(repoRoot), realpathSync(absPath));
   } catch {
     return undefined;
   }
 }
 
-/** The baseline content to diff against for line scoping, or undefined for new files. */
-function readBaselineContent(file: string, opts: CliOptions): string | undefined {
-  if (opts.staged) {
-    return gitSafe(['show', `HEAD:./${file}`]);
-  }
-  if (opts.base) {
-    const mergeBase = gitSafe(['merge-base', opts.base, 'HEAD'])?.trim();
-    const ref = mergeBase || opts.base;
-    return gitSafe(['show', `${ref}:./${file}`]);
-  }
-  return gitSafe(['show', `HEAD:./${file}`]);
+function isPackageJson(filePath: string): boolean {
+  return path.basename(filePath) === 'package.json';
 }
 
-function isAuditable(file: string): boolean {
-  return AUDITABLE_EXTENSIONS.has(path.extname(file));
+function isAuditable(filePath: string): boolean {
+  return AUDITABLE_EXTENSIONS.has(path.extname(filePath).toLowerCase()) || isPackageJson(filePath);
+}
+
+/** Resolve which files to audit based on the selection flags. */
+function resolveTargetFiles(opts: CliOptions, repoRoot: string | undefined): TargetFile[] {
+  if (opts.files.length > 0) {
+    return opts.files.map(file => {
+      const absPath = path.resolve(file);
+      return {
+        displayPath: file,
+        absPath,
+        gitRelPath: repoRoot ? resolveGitRelPath(repoRoot, absPath) : undefined,
+      };
+    });
+  }
+
+  if (!repoRoot) {
+    return [];
+  }
+
+  let relPaths: string[];
+  if (opts.staged) {
+    relPaths = splitLines(
+      gitSafe(['-C', repoRoot, '-c', 'core.quotepath=false', 'diff', '--name-only', '--cached', '--diff-filter=ACMR'])
+    );
+  } else if (opts.base) {
+    relPaths = splitLines(
+      gitSafe(['-C', repoRoot, '-c', 'core.quotepath=false', 'diff', '--name-only', '--diff-filter=ACMR', `${opts.base}...HEAD`])
+    );
+  } else {
+    relPaths = splitLines(
+      gitSafe(['-C', repoRoot, '-c', 'core.quotepath=false', 'diff', '--name-only', '--diff-filter=ACMR', 'HEAD'])
+    );
+  }
+
+  return relPaths.map(rel => ({
+    displayPath: rel,
+    absPath: path.resolve(repoRoot, rel),
+    gitRelPath: rel.split(path.sep).join('/'),
+  }));
+}
+
+/** The content to analyze for a file (index content in --staged mode, else disk). */
+function readAuditContent(
+  target: TargetFile,
+  opts: CliOptions,
+  repoRoot: string | undefined
+): string | undefined {
+  if (opts.staged && repoRoot && target.gitRelPath) {
+    return gitSafe(['-C', repoRoot, 'show', `:${target.gitRelPath}`]);
+  }
+  try {
+    return readFileSync(target.absPath, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolve the git commit ref used for diff scoping (`merge-base` for `--base`, else `HEAD`). */
+function resolveBaselineRef(opts: CliOptions, repoRoot: string | undefined): string | undefined {
+  if (!repoRoot) {
+    return undefined;
+  }
+  if (opts.staged || !opts.base) {
+    return 'HEAD';
+  }
+  const mergeBase = gitSafe(['-C', repoRoot, 'merge-base', opts.base, 'HEAD'])?.trim();
+  return mergeBase || opts.base;
+}
+
+/** The baseline content to diff against for line scoping, or undefined for new files. */
+function readBaselineContent(
+  target: TargetFile,
+  repoRoot: string | undefined,
+  baselineRef: string | undefined
+): string | undefined {
+  if (!repoRoot || !target.gitRelPath || !baselineRef) {
+    return undefined;
+  }
+  return gitSafe(['-C', repoRoot, 'show', `${baselineRef}:${target.gitRelPath}`]);
 }
 
 function findingIntersectsChanged(finding: Finding, changed: Set<number>): boolean {
@@ -95,9 +168,19 @@ function findingIntersectsChanged(finding: Finding, changed: Set<number>): boole
   return false;
 }
 
+function scopeFindings(findings: Finding[], changed: Set<number> | undefined): Finding[] {
+  if (changed === undefined) {
+    return findings;
+  }
+  if (changed.size === 0) {
+    return [];
+  }
+  return findings.filter(f => findingIntersectsChanged(f, changed));
+}
+
 async function runLlmLayer(
   content: string,
-  file: string,
+  displayPath: string,
   opts: CliOptions,
   lineCount: number
 ): Promise<Finding[]> {
@@ -108,7 +191,7 @@ async function runLlmLayer(
   }
   const llmFindings = await callLlm(
     content,
-    file,
+    displayPath,
     {
       provider,
       apiKey,
@@ -126,41 +209,84 @@ async function runLlmLayer(
     endChar: Number.MAX_SAFE_INTEGER,
     message: f.message,
     code: 'llm' as const,
+    ruleId: 'llm/semantic',
   }));
 }
 
-async function auditFile(file: string, opts: CliOptions): Promise<Finding[]> {
-  const content = readAuditContent(file, opts);
+async function auditFile(
+  target: TargetFile,
+  opts: CliOptions,
+  repoRoot: string | undefined,
+  baselineRef: string | undefined
+): Promise<Finding[]> {
+  const config = loadConfig(target.absPath, opts.configPath);
+  if (isFileIgnored(target.absPath, config)) {
+    return [];
+  }
+
+  const content = readAuditContent(target, opts, repoRoot);
   if (content === undefined) {
     return [];
   }
 
-  const knownPackages = loadDeclaredPackages(path.resolve(file));
-  let findings = collectLocalFindings(content, { knownPackages });
+  if (isPackageJson(target.absPath)) {
+    if (opts.offline || opts.noSlopsquat || !config.slopsquat.enabled) {
+      return [];
+    }
+    const baseline = opts.all
+      ? undefined
+      : readBaselineContent(target, repoRoot, baselineRef);
+    const added = extractAddedDependencies(baseline, content, new Set(config.allowPackages));
+    const slopFindings = await checkPackagesSlopsquat(added, {
+      minAgeDays: config.slopsquat.minAgeDays,
+      minWeeklyDownloads: config.slopsquat.minWeeklyDownloads,
+      flagInstallScripts: config.slopsquat.flagInstallScripts,
+      offline: opts.offline,
+      allowPackages: config.allowPackages,
+      logger: { warn: (m: string) => console.error(m) },
+    });
+    return applyConfigAndSuppressions(slopFindings, content, config);
+  }
+
+  const pkgCtx = loadPackageContext(target.absPath);
+  const localAudit = auditLocal(content, {
+    knownPackages: pkgCtx?.declaredPackages,
+    allowPackages: config.allowPackages,
+    pathAliasPrefixes: pkgCtx?.pathAliasPrefixes,
+    subpathImports: pkgCtx?.subpathImports,
+    filePath: target.absPath,
+    entropyThreshold: config.secrets.entropyThreshold,
+    customSecretPatterns: config.secrets.customPatterns,
+  });
+
+  let findings = applyConfigAndSuppressions(localAudit.findings, content, config);
   if (!opts.scanSecrets) {
     findings = findings.filter(f => f.code !== 'secret');
   }
 
-  // Scope local findings to changed lines unless --all.
+  let changed: Set<number> | undefined;
   if (!opts.all) {
-    const baseline = readBaselineContent(file, opts);
+    const baseline = readBaselineContent(target, repoRoot, baselineRef);
     if (baseline !== undefined) {
-      const changed = computeChangedLines(baseline, content);
-      findings = changed.size === 0 ? [] : findings.filter(f => findingIntersectsChanged(f, changed));
+      changed = computeChangedLines(baseline, content);
+      findings = scopeFindings(findings, changed);
     }
   }
 
-  // LLM findings are file-level and intentionally not diff-scoped (matches the extension).
-  if (opts.llm) {
-    const llm = await runLlmLayer(content, file, opts, content.split('\n').length);
-    findings = findings.concat(llm);
+  // Match LSP behavior: only call the LLM when syntax parses and there are changed lines.
+  const hasChangedLines = changed === undefined || changed.size > 0;
+  if (opts.llm && localAudit.parseable && hasChangedLines) {
+    const llm = applyConfigAndSuppressions(
+      await runLlmLayer(content, target.displayPath, opts, content.split('\n').length),
+      content,
+      config
+    );
+    findings = findings.concat(scopeFindings(llm, changed));
   }
 
   return findings;
 }
 
-// Bound the number of files audited concurrently so a large PR with --llm
-// doesn't serialize one HTTP round-trip after another.
 const AUDIT_CONCURRENCY = 5;
 
 async function mapWithConcurrency<T, R>(
@@ -181,10 +307,68 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function main(): Promise<void> {
+async function runCheckPkg(argv: string[]): Promise<number> {
   let opts: CliOptions;
   try {
-    opts = parseArgs(process.argv.slice(2));
+    opts = parseArgs(argv);
+  } catch (err: any) {
+    console.error(err?.message ?? String(err));
+    return 2;
+  }
+
+  if (opts.help || opts.files.length === 0) {
+    console.log(
+      'Usage: code-gate check-pkg <package...> [--format pretty|json|sarif] [--fail-on error|warning|info|never] [--offline]'
+    );
+    return opts.help ? 0 : 2;
+  }
+
+  const config = loadConfig(process.cwd(), opts.configPath);
+  const findings = await checkPackagesSlopsquat(
+    opts.files.map(name => ({ name })),
+    {
+      minAgeDays: config.slopsquat.minAgeDays,
+      minWeeklyDownloads: config.slopsquat.minWeeklyDownloads,
+      flagInstallScripts: config.slopsquat.flagInstallScripts,
+      offline: opts.offline,
+      allowPackages: config.allowPackages,
+      logger: { warn: (m: string) => console.error(m) },
+    }
+  );
+  const configured = applyConfigAndSuppressions(findings, '', config);
+  const results: FileResult[] =
+    configured.length > 0 ? [{ file: 'package.json', findings: configured }] : [];
+
+  const output =
+    opts.format === 'json'
+      ? formatJson(results)
+      : opts.format === 'sarif'
+        ? formatSarif(results)
+        : formatPretty(results);
+  console.log(output);
+
+  return countFailures(results, opts.failOn) > 0 ? 1 : 0;
+}
+
+async function main(): Promise<void> {
+  const rawArgs = process.argv.slice(2);
+  const sub = rawArgs[0];
+
+  if (sub === 'init') {
+    process.exit(runInitCli(rawArgs.slice(1)));
+  }
+  if (sub === 'hook') {
+    process.exit(await runHookCli(rawArgs.slice(1)));
+  }
+  if (sub === 'check-pkg') {
+    process.exit(await runCheckPkg(rawArgs.slice(1)));
+  }
+
+  const auditArgs = sub === 'audit' ? rawArgs.slice(1) : rawArgs;
+
+  let opts: CliOptions;
+  try {
+    opts = parseArgs(auditArgs);
   } catch (err: any) {
     console.error(err?.message ?? String(err));
     console.error(`\n${HELP_TEXT}`);
@@ -196,16 +380,21 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const files = resolveTargetFiles(opts).filter(isAuditable);
-  const perFile = await mapWithConcurrency(files, AUDIT_CONCURRENCY, async file => {
-    const findings = await auditFile(file, opts);
-    return findings.length > 0 ? { file, findings } : undefined;
+  const repoRoot = gitSafe(['rev-parse', '--show-toplevel'])?.trim();
+  const baselineRef = resolveBaselineRef(opts, repoRoot);
+  const targets = resolveTargetFiles(opts, repoRoot).filter(t => isAuditable(t.absPath));
+
+  const perFile = await mapWithConcurrency(targets, AUDIT_CONCURRENCY, async target => {
+    const findings = await auditFile(target, opts, repoRoot, baselineRef);
+    return findings.length > 0 ? { file: target.displayPath, findings } : undefined;
   });
   const results: FileResult[] = perFile.filter((r): r is FileResult => r !== undefined);
 
   const output =
-    opts.format === 'json' ? formatJson(results)
-      : opts.format === 'sarif' ? formatSarif(results)
+    opts.format === 'json'
+      ? formatJson(results)
+      : opts.format === 'sarif'
+        ? formatSarif(results)
         : formatPretty(results);
   console.log(output);
 

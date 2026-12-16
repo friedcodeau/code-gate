@@ -1,7 +1,7 @@
 // Pure CLI helpers: argument parsing, exit-code logic, and output formatting.
 // No filesystem or git access here, so everything is unit-testable.
 
-import { Finding } from './checks';
+import { Finding, FindingCode } from './checks';
 
 export type OutputFormat = 'pretty' | 'json' | 'sarif';
 export type FailLevel = 'error' | 'warning' | 'info' | 'never';
@@ -17,6 +17,9 @@ export interface CliOptions {
   format: OutputFormat;
   failOn: FailLevel;
   scanSecrets: boolean;
+  offline: boolean;
+  noSlopsquat: boolean;
+  configPath: string | undefined;
   help: boolean;
 }
 
@@ -24,6 +27,168 @@ export interface FileResult {
   file: string;
   findings: Finding[];
 }
+
+export interface SarifRuleDescriptor {
+  id: string;
+  name: string;
+  shortDescription: { text: string };
+  defaultConfiguration: { level: 'error' | 'warning' | 'note' };
+}
+
+export const TOOL_VERSION = '0.1.0';
+
+export const SARIF_RULES: SarifRuleDescriptor[] = [
+  {
+    id: 'ai-quality-gate/secret',
+    name: 'HardcodedSecret',
+    shortDescription: { text: 'Hardcoded credential or high-entropy secret literal' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/secret/pattern',
+    name: 'HardcodedProviderSecret',
+    shortDescription: { text: 'Hardcoded provider credential matching a known key format' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/secret/entropy',
+    name: 'HighEntropySecret',
+    shortDescription: { text: 'High-entropy string literal assigned to a credential-like identifier' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/unsafe',
+    name: 'UnsafeCodePattern',
+    shortDescription: { text: 'Unsafe dynamic code execution, command injection, weak security, or empty catch block' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/unsafe/eval',
+    name: 'UnsafeEval',
+    shortDescription: { text: 'Dynamic code execution via eval() or new Function()' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/unsafe/cmd-injection',
+    name: 'CommandInjection',
+    shortDescription: { text: 'Shell command built with string interpolation or concatenation' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/unsafe/empty-catch',
+    name: 'EmptyCatchBlock',
+    shortDescription: { text: 'Empty catch block silently swallows errors' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/unsafe/weak-security',
+    name: 'WeakSecurityDefault',
+    shortDescription: { text: 'Weak security setting (disabled TLS, wildcard CORS, or unsafe HTML injection)' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/import',
+    name: 'UndeclaredImport',
+    shortDescription: { text: 'Import not declared in package.json or Node builtins (possible hallucinated package)' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/import/unknown',
+    name: 'HallucinatedImport',
+    shortDescription: { text: 'Import not declared in package.json, tsconfig paths, or Node builtins' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/slopsquat',
+    name: 'SlopsquattedDependency',
+    shortDescription: { text: 'Newly added npm package exhibits slopsquatting or supply-chain risk signals' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/slopsquat/npm',
+    name: 'NpmSlopsquatRisk',
+    shortDescription: { text: 'npm package does not exist, is brand-new with low downloads, or runs suspicious install scripts' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat',
+    name: 'AiShortcutPattern',
+    shortDescription: { text: 'AI shortcut suppressing type/lint checks or skipping tests' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/ts-ignore',
+    name: 'TypeScriptSuppression',
+    shortDescription: { text: 'TypeScript suppression (@ts-ignore, @ts-nocheck, or bare @ts-expect-error)' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/as-any',
+    name: 'UnsafeAsAnyCast',
+    shortDescription: { text: 'Unsafe cast to any bypassing TypeScript type checking' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/eslint-disable',
+    name: 'BlanketEslintDisable',
+    shortDescription: { text: 'Blanket eslint-disable directive without specifying a rule' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/skipped-test',
+    name: 'SkippedTest',
+    shortDescription: { text: 'Skipped test (.skip / xit / xdescribe) disabling verification' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/focused-test',
+    name: 'FocusedTest',
+    shortDescription: { text: 'Focused test (.only / fit / fdescribe) silently skipping the rest of the test suite' },
+    defaultConfiguration: { level: 'error' },
+  },
+  {
+    id: 'ai-quality-gate/ai-cheat/localhost',
+    name: 'HardcodedLocalhostUrl',
+    shortDescription: { text: 'Hardcoded localhost or 127.0.0.1 URL in non-test source code' },
+    defaultConfiguration: { level: 'note' },
+  },
+  {
+    id: 'ai-quality-gate/placeholder',
+    name: 'AiPlaceholderStub',
+    shortDescription: { text: 'Unimplemented placeholder stub left by an AI generator' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/placeholder/stub',
+    name: 'PlaceholderStub',
+    shortDescription: { text: 'Unimplemented placeholder throw or comment left by an AI generator' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/repetition',
+    name: 'HallucinationLoopRepetition',
+    shortDescription: { text: 'Repeated identical lines suggesting an AI generation loop' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/repetition/loop',
+    name: 'RepeatedLinesLoop',
+    shortDescription: { text: 'Run of identical repeated meaningful lines' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/llm',
+    name: 'LlmSemanticFinding',
+    shortDescription: { text: 'Semantic bug, hallucinated API, or security issue reported by the LLM layer' },
+    defaultConfiguration: { level: 'warning' },
+  },
+  {
+    id: 'ai-quality-gate/llm/semantic',
+    name: 'LlmSemanticAnalysis',
+    shortDescription: { text: 'Semantic defect detected by the LLM audit pass' },
+    defaultConfiguration: { level: 'warning' },
+  },
+];
 
 const VALID_FORMATS: OutputFormat[] = ['pretty', 'json', 'sarif'];
 const VALID_FAIL_LEVELS: FailLevel[] = ['error', 'warning', 'info', 'never'];
@@ -46,6 +211,9 @@ export function parseArgs(argv: string[]): CliOptions {
     format: 'pretty',
     failOn: 'error',
     scanSecrets: true,
+    offline: false,
+    noSlopsquat: false,
+    configPath: undefined,
     help: false,
   };
 
@@ -58,6 +226,9 @@ export function parseArgs(argv: string[]): CliOptions {
       case '--staged': opts.staged = true; break;
       case '--llm': opts.llm = true; break;
       case '--no-secrets': opts.scanSecrets = false; break;
+      case '--offline': opts.offline = true; break;
+      case '--no-slopsquat': opts.noSlopsquat = true; break;
+      case '--config': opts.configPath = requireValue(argv, ++i, arg); break;
       case '--base': opts.base = requireValue(argv, ++i, arg); break;
       case '--provider': opts.provider = requireValue(argv, ++i, arg); break;
       case '--model': opts.model = requireValue(argv, ++i, arg); break;
@@ -136,8 +307,9 @@ export function formatPretty(results: FileResult[]): string {
   for (const result of results) {
     for (const finding of result.findings) {
       const sev = (SEVERITY_NAME[finding.severity] ?? 'info').padEnd(7);
+      const label = (finding.ruleId ?? finding.code).padEnd(22);
       const loc = `${result.file}:${finding.startLine + 1}:${finding.startChar + 1}`;
-      lines.push(`  ${sev} ${finding.code.padEnd(10)} ${loc}  ${finding.message}`);
+      lines.push(`  ${sev} ${label} ${loc}  ${finding.message}`);
     }
   }
   const s = summarize(results);
@@ -150,10 +322,14 @@ export function formatJson(results: FileResult[]): string {
   return JSON.stringify({ summary: summarize(results), results }, null, 2);
 }
 
+export function ruleIdForCode(code: FindingCode, ruleId?: string): string {
+  return `ai-quality-gate/${ruleId ?? code}`;
+}
+
 export function formatSarif(results: FileResult[]): string {
   const sarifResults = results.flatMap(result =>
     result.findings.map(finding => ({
-      ruleId: `ai-quality-gate/${finding.code}`,
+      ruleId: ruleIdForCode(finding.code, finding.ruleId),
       level: SARIF_LEVEL[finding.severity] ?? 'warning',
       message: { text: finding.message },
       locations: [
@@ -179,8 +355,9 @@ export function formatSarif(results: FileResult[]): string {
         tool: {
           driver: {
             name: 'AI Quality Gate',
+            version: TOOL_VERSION,
             informationUri: 'https://github.com/friedcodeau/code-gate',
-            rules: [],
+            rules: SARIF_RULES,
           },
         },
         results: sarifResults,
@@ -190,10 +367,13 @@ export function formatSarif(results: FileResult[]): string {
   return JSON.stringify(sarif, null, 2);
 }
 
-export const HELP_TEXT = `AI Quality Gate — audit AI-generated code in CI or pre-commit.
+export const HELP_TEXT = `AI Quality Gate — deterministic guardrail for coding agents, pre-commit, and CI.
 
 Usage:
-  ai-quality-gate [options] [files...]
+  code-gate [options] [files...]
+  code-gate init [--claude] [--cursor] [--pre-commit] [--config] [--all] [--force]
+  code-gate hook <claude-post-edit|claude-pre-bash|claude-stop|cursor-pre-shell|cursor-after-edit>
+  code-gate check-pkg <package...> [--format <fmt>] [--fail-on <level>] [--offline]
 
 Target selection (when no files are given):
   (default)            Audit working-tree changes vs HEAD
@@ -202,7 +382,10 @@ Target selection (when no files are given):
 
 Options:
   --all                Audit entire files, not just changed lines
+  --config <path>      Path to a .codegate.json config file
   --no-secrets         Skip hardcoded-secret scanning
+  --no-slopsquat       Skip npm registry slopsquatting checks on changed package.json
+  --offline            Skip all network checks (slopsquatting)
   --llm                Enable the LLM semantic layer
                        (reads AI_QUALITY_GATE_API_KEY and --provider / AI_QUALITY_GATE_PROVIDER)
   --provider <name>    claude | openai | gemini
@@ -214,7 +397,7 @@ Options:
 Exit codes:
   0  No findings at or above the --fail-on threshold
   1  Findings met the --fail-on threshold (gate failed)
-  2  Usage or runtime error
+  2  Usage or runtime error (or agent hook block in 'hook' subcommand)
 
 Environment:
   AI_QUALITY_GATE_API_KEY    API key for the LLM provider

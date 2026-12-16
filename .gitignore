@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-npm/
 *.vsix
 .DS_Store
 .vscode-test/
+HANDOFF.md

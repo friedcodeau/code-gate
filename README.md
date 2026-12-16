@@ -1,175 +1,200 @@
 # AI Quality Gate
 
-> Catch AI-generated "vibe coding" before it ships — audits your code for hardcoded
-> secrets, hallucinated APIs, logic bugs, and security flaws, **in your editor and on
-> every pull request.**
+> Deterministic guardrail for coding agents (Claude Code, Cursor, Windsurf), pre-commit,
+> and CI — stops hardcoded secrets, AI shortcuts, unsafe patterns, hallucinated imports,
+> and slopsquatted npm packages **before code ever reaches a PR.**
 
-AI coding assistants write plausible-looking code fast — and quietly slip in leaked
-secrets, calls to APIs that don't exist, off-by-one bugs, and security holes. **AI
-Quality Gate** is a VS Code extension (and a matching CI/pre-commit CLI) that audits
-that code as it lands and stops the bad parts from reaching your codebase.
-
-The editor and the CLI share **one analysis engine**, so what you see while coding is
-exactly what blocks a bad merge — the results never drift.
+AI coding agents ship hundreds of lines in seconds — and quietly slip in leaked secrets,
+`@ts-ignore` / `as any` / `.skip` shortcuts, weakened security defaults, or hallucinated
+packages that attackers register (**slopsquatting**). **AI Quality Gate** runs one shared
+AST + supply-chain engine across **agent hooks, your editor, git pre-commit, and GitHub
+Actions**, so coding agents self-correct immediately instead of dumping noisy PRs on human
+reviewers.
 
 ## Features
 
-- 🔒 **Secret detection** — flags hardcoded credentials (OpenAI, GitHub, AWS, Slack,
-  Google API keys, private-key blocks, plus a high-entropy check for anything else) with
-  a one-click "move to env var" fix.
-- 📦 **Hallucinated-import detection** — flags imports/requires that aren't declared in
-  `package.json` and aren't a Node builtin — the signature AI "made-up package" bug.
-- 🧹 **Code-smell checks** — empty catch blocks, `eval()`, command injection via
-  interpolated `exec`/`execSync`, and unimplemented placeholder stubs left by AI
-  generators (`throw new Error('not implemented')`, `// your logic here`).
-- 🔁 **Hallucination-loop detection** — flags runs of identical repeated lines.
-- 🧠 **LLM semantic layer** — optionally sends parseable code to Claude, OpenAI, or
-  Gemini to catch hallucinated APIs, logic errors, security vulnerabilities,
-  over-engineering, dead code, and resource leaks.
-- 🎯 **Diff-focused auditing** — scope findings to lines changed since you opened the
-  file or to your git diff, so the gate targets *newly introduced* code.
-- ✅ **CI / pre-commit gate** — the same checks run headlessly, exit non-zero on
-  findings, and emit SARIF for inline GitHub PR annotations.
-- ⚡ **Bring your own key** — no third-party server; the extension calls your chosen
-  LLM provider directly.
+- 🤖 **1-command Coding Agent Guardrails (`init` + `hook`)** — installs native hooks for
+  **Claude Code** (`PostToolUse`, `PreToolUse`, `Stop`), **Cursor**
+  (`beforeShellExecution`, `afterFileEdit`), and **git pre-commit**. Blocks unsafe edits
+  and malicious `npm install` commands *before* they execute and feeds concise fixes back
+  to the agent.
+- 🛡️ **Real npm Slopsquatting Defense** — inspects newly added `package.json` dependencies
+  and shell `npm`/`pnpm`/`yarn`/`bun` install commands against the npm registry + weekly
+  downloads API to catch nonexistent packages, brand-new low-adoption packages, and
+  suspicious `preinstall`/`install`/`postinstall` scripts (fails open offline).
+- 🚫 **AI-Shortcut ("Cheat") & Weak-Security AST Rules** — catches newly introduced
+  `@ts-ignore` / `@ts-nocheck` / bare `@ts-expect-error`, `as any` casts, blanket
+  `eslint-disable`, skipped/focused tests (`.skip`, `.only`), `rejectUnauthorized: false`,
+  `NODE_TLS_REJECT_UNAUTHORIZED = '0'`, `cors({ origin: '*' })`, `dangerouslySetInnerHTML`,
+  dynamic `.innerHTML`, `eval()` / `new Function()`, interpolated/concatenated
+  `exec`/`execSync`, silent empty `catch` blocks, and AI placeholder stubs.
+- 🔒 **Secret Detection + Quote-Aware Quick Fix** — flags provider credentials (OpenAI,
+  GitHub, AWS, Slack, Google, private keys) + high-entropy credential assignments, with a
+  one-click quote-aware `process.env.*` Quick Fix in the editor.
+- 📦 **Monorepo & Alias-Aware Import Checks** — flags undeclared imports while honoring
+  monorepo workspaces, `tsconfig.json`/`jsconfig.json` `paths` & `baseUrl`, `#` subpath
+  imports, and Node builtins.
+- ⚙️ **Project Policy (`.codegate.json`) & Reason-Required Suppressions** — configure
+  `extends` (`recommended` | `strict`), `ignore` globs, per-rule severities,
+  `allowPackages`, and slopsquat thresholds. Inline suppressions require a justification
+  (`// code-gate-ignore <rule>: <reason>`).
+- 🧠 **Optional BYOK LLM Semantic Layer** — sends parseable, line-numbered code directly to
+  Claude, OpenAI, or Gemini (keys stored securely in VS Code `SecretStorage`).
 
-Works on JavaScript / TypeScript and JSX / TSX.
+Works on JavaScript / TypeScript, JSX / TSX, and `package.json`.
 
-> **Status:** early release (v0.0.1). The core engine is implemented and tested, with
-> all three layers verified end-to-end.
+> **Status:** v0.1.0 — Agent Guardrail release (`init`, Claude Code / Cursor hooks,
+> `.codegate.json`, AI-cheat rules, npm slopsquatting defense, and reusable GitHub Action).
 
-## Install
+## Quick Start
 
-**From source (packaged VSIX):**
+### 1. Guard your coding agents in one command
+
+```bash
+npx @friedcode/code-gate init --all
+```
+
+This non-destructively configures:
+- `.claude/settings.json` — `PostToolUse` (`Edit|Write`), `PreToolUse` (`Bash` slopsquat block), and `Stop` hooks
+- `.cursor/hooks.json` — `beforeShellExecution` (slopsquat deny) and `afterFileEdit` hooks
+- `.git/hooks/pre-commit` — staged diff gate
+- `.codegate.json` — starter repository policy
+
+### 2. Install the editor extension
+
+Install `friedcode.ai-quality-gate` from the **VS Code Marketplace** or **Open VSX**
+(for Cursor, Windsurf, and VS Code forks), or package from source:
 
 ```bash
 git clone https://github.com/friedcodeau/code-gate.git
 cd code-gate
 npm install
-npm run package          # produces ai-quality-gate-<version>.vsix
+npm run package          # produces ai-quality-gate-0.1.0.vsix
+code --install-extension ai-quality-gate-0.1.0.vsix
 ```
 
-Then in VS Code: **Extensions → ⋯ → Install from VSIX…** and pick the generated file
-(or `code --install-extension ai-quality-gate-0.0.1.vsix`).
+To enable the optional LLM layer in your editor, set `aiQualityGate.llmProvider` to
+`claude`, `openai`, or `gemini`, then run **`AI Quality Gate: Set API Key`** from the
+Command Palette to save your key in VS Code `SecretStorage`.
 
-Once published, it will also be installable from the Marketplace as
-`friedcode.ai-quality-gate`.
-
-## Quick start
-
-1. Install the extension and open a JavaScript/TypeScript file — local findings appear
-   as you type.
-2. **(Optional) enable the LLM layer:** in VS Code settings, set
-   `aiQualityGate.llmProvider` to `claude`, `openai`, or `gemini` and paste your key
-   into `aiQualityGate.apiKey`.
-3. **In CI**, gate pull requests with the bundled CLI (see
-   [CI / pre-commit gate](#ci--pre-commit-gate)).
-
-## How it works
-
-Auditing happens in layered passes:
-
-1. **Deterministic layer (local, fast)** — runs on every audit: secret detection and
-   hallucination-loop detection. No network, no API key required.
-
-2. **Semantic layer (LLM)** — when the code parses, the file is sent to your chosen
-   provider (Claude, OpenAI, or Gemini). Responses are validated and clamped before
-   being shown.
-
-Findings appear as editor diagnostics with context-aware **Quick Fixes** (replace a
-secret with an environment variable; collapse repeated lines). The same findings can be
-scoped to changed lines only — see `auditMode` below.
-
-## Configuration
-
-| Setting | Default | Description |
-| --- | --- | --- |
-| `aiQualityGate.llmProvider` | `none` | Which LLM to use for semantic auditing: `claude`, `openai`, `gemini`, or `none` (local checks only). |
-| `aiQualityGate.apiKey` | `""` | API key for the selected LLM provider. |
-| `aiQualityGate.llmModel` | `""` | Override the default model. Defaults: Claude → `claude-sonnet-4-6`, OpenAI → `gpt-4o-mini`, Gemini → `gemini-2.0-flash`. |
-| `aiQualityGate.cloudEndpoint` | `""` | Override the provider's API URL (for proxies or self-hosted endpoints). |
-| `aiQualityGate.auditMode` | `fullDocument` | `fullDocument` audits everything; `changedLines` scopes local findings to lines changed since the file was opened or last saved; `gitDiff` scopes them to lines that differ from the committed git HEAD version (new/untracked files are audited in full). |
-| `aiQualityGate.debounceMs` | `400` | Idle delay before auditing, to avoid auditing on every keystroke. |
-| `aiQualityGate.llmTrigger` | `onSave` | When to dispatch the (billed) LLM call: `onSave` only, or `onChange` on every debounced edit. Local checks always run live regardless. |
-
-## CI / pre-commit gate
-
-The same checks run headlessly via the bundled CLI (`dist/cli.js`, exposed as the
-`ai-quality-gate` bin). It audits a git diff and exits non-zero when findings meet the
-`--fail-on` threshold, so it can gate a pull request or a commit.
-
-```bash
-ai-quality-gate                      # audit working-tree changes vs HEAD (default)
-ai-quality-gate --staged             # audit staged changes (pre-commit)
-ai-quality-gate --base origin/main   # audit what the branch added (CI/PR)
-ai-quality-gate --all src/app.ts     # audit entire specified files
-ai-quality-gate --base main --llm --provider claude --format sarif
-```
-
-By default only **changed lines** are gated (pre-existing issues on untouched lines are
-ignored); pass `--all` to audit whole files. Run `ai-quality-gate --help` for every
-flag. The LLM layer reads `AI_QUALITY_GATE_API_KEY` (and `AI_QUALITY_GATE_PROVIDER` /
-`AI_QUALITY_GATE_ENDPOINT`) from the environment.
-
-**GitHub Actions** — fail the build and surface findings as inline PR annotations via
-SARIF:
+### 3. Gate pull requests with the GitHub Action
 
 ```yaml
 name: AI Quality Gate
 on: pull_request
+permissions:
+  contents: read
+  security-events: write
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # needed so the base ref is available for diffing
-      - uses: actions/setup-node@v4
+          fetch-depth: 0
+      - uses: friedcodeau/code-gate@v0.1.0
         with:
-          node-version: 20
-      - run: npx ai-quality-gate --base origin/${{ github.base_ref }} --format sarif > results.sarif
-      - uses: github/codeql-action/upload-sarif@v3
-        if: always()
-        with:
-          sarif_file: results.sarif
+          fail-on: error
+          upload-sarif: true
 ```
 
-### Pre-commit hook
-
-Block commits that introduce issues. A ready-made hook lives at
-[`samples/pre-commit`](samples/pre-commit):
+## CLI Usage
 
 ```bash
-cp samples/pre-commit .git/hooks/pre-commit
-chmod +x .git/hooks/pre-commit
+# Audit git diffs (default: working-tree vs HEAD)
+npx @friedcode/code-gate
+npx @friedcode/code-gate --staged
+npx @friedcode/code-gate --base origin/main
+npx @friedcode/code-gate --all src/app.ts --format sarif
+
+# Vet npm packages directly for slopsquatting risk
+npx @friedcode/code-gate check-pkg zod express
+
+# Install hooks & config
+npx @friedcode/code-gate init [--claude] [--cursor] [--pre-commit] [--config] [--all] [--force]
+
+# Run agent hook handler (reads JSON payload from stdin)
+npx @friedcode/code-gate hook <claude-post-edit|claude-pre-bash|claude-stop|cursor-pre-shell|cursor-after-edit>
 ```
 
-It runs `ai-quality-gate --staged` and aborts the commit on any error-level finding
-(bypass once with `git commit --no-verify`).
+Flags: `--all`, `--staged`, `--base <ref>`, `--config <path>`, `--no-secrets`,
+`--no-slopsquat`, `--offline`, `--llm`, `--provider <claude|openai|gemini>`,
+`--model <name>`, `--format <pretty|json|sarif>`, `--fail-on <error|warning|info|never>`.
+
+## Configuration (`.codegate.json`)
+
+```json
+{
+  "extends": "recommended",
+  "ignore": ["dist/**", "build/**", "coverage/**"],
+  "rules": {
+    "ai-cheat/ts-ignore": "error",
+    "ai-cheat/as-any": "warning",
+    "ai-cheat/localhost": "off"
+  },
+  "allowPackages": [],
+  "slopsquat": {
+    "enabled": true,
+    "minAgeDays": 30,
+    "minWeeklyDownloads": 1000,
+    "flagInstallScripts": true
+  }
+}
+```
+
+### Inline Suppressions (Reason Required)
+
+To prevent agents from silently disabling checks, every suppression must include `: <reason>`:
+
+```ts
+// code-gate-ignore ai-cheat/as-any: third-party SDK returns untyped JSON payload
+const payload = raw as any;
+
+/* code-gate-ignore-file ai-cheat/localhost: local development mock fixture */
+```
+
+## Editor Settings & Commands
+
+| Setting / Command | Default | Description |
+| --- | --- | --- |
+| `AI Quality Gate: Set API Key` | — | Stores your LLM API key securely in VS Code `SecretStorage`. |
+| `AI Quality Gate: Clear API Key` | — | Removes the stored API key from `SecretStorage`. |
+| `aiQualityGate.llmProvider` | `none` | `claude`, `openai`, `gemini`, or `none` (local checks only). |
+| `aiQualityGate.llmModel` | `""` | Override default model (`claude-sonnet-4-6`, `gpt-4o-mini`, `gemini-2.0-flash`). |
+| `aiQualityGate.cloudEndpoint` | `""` | Override provider API URL (proxies or compatible endpoints). |
+| `aiQualityGate.auditMode` | `fullDocument` | `fullDocument`, `changedLines`, or `gitDiff`. |
+| `aiQualityGate.debounceMs` | `400` | Debounce delay before auditing edits. |
+| `aiQualityGate.llmTrigger` | `onSave` | Dispatch LLM calls `onSave` (default) or `onChange`. |
+| `aiQualityGate.apiKey` *(deprecated)* | `""` | Legacy plaintext setting; use `AI Quality Gate: Set API Key` instead. |
 
 ## Development
 
 ```bash
 npm install
-npm run compile      # one-off build into dist/
+npm run compile      # build dist/
 npm run watch        # rebuild on change
-npm test             # run the unit tests for the analysis helpers
-npm run package      # build a publishable .vsix
+npm test             # run unit & CLI integration tests
+npm run build:npm    # build standalone @friedcode/code-gate package into dist-npm/
+npm run package      # build publishable .vsix
 ```
-
-Press **F5** (Launch Extension) to run the extension in a VS Code Extension Host. To
-exercise the LLM layer, set `aiQualityGate.llmProvider` to your provider and paste your
-API key into `aiQualityGate.apiKey` in VS Code settings.
 
 ## Architecture
 
-- [`client/src/extension.ts`](client/src/extension.ts) — thin LSP client; boots the server.
-- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, LLM dispatch, quick fixes.
-- [`server/src/cli.ts`](server/src/cli.ts) — headless CI / pre-commit gate (git diff + exit codes).
-- [`server/src/checks.ts`](server/src/checks.ts) — pure, dependency-free analysis helpers, incl. the shared `collectLocalFindings` (unit-tested).
-- [`server/src/report.ts`](server/src/report.ts) — pure CLI arg parsing, exit-code logic, and output formatting (pretty/json/sarif).
-- [`server/src/llm.ts`](server/src/llm.ts) — LLM provider integration (Claude, OpenAI, Gemini).
-- [`cloud-backend-mock/`](cloud-backend-mock/) — Express mock for development (legacy, pre-LLM integration).
+- [`client/src/extension.ts`](client/src/extension.ts) — thin LSP client + `SecretStorage` API key commands.
+- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, `.codegate.json` integration, LLM caching, Quick Fixes.
+- [`server/src/cli.ts`](server/src/cli.ts) — headless CLI (`audit`, `init`, `hook`, `check-pkg`).
+- [`server/src/checks.ts`](server/src/checks.ts) — unified local analysis pipeline, secret/entropy/placeholder/repetition scanners.
+- [`server/src/astChecks.ts`](server/src/astChecks.ts) — `@typescript-eslint/typescript-estree` structural security & AI-cheat rules.
+- [`server/src/config.ts`](server/src/config.ts) — `.codegate.json` loader, glob ignore matcher, and reason-required inline suppressions.
+- [`server/src/slopsquat.ts`](server/src/slopsquat.ts) — npm registry + weekly downloads slopsquatting detector and shell install parser.
+- [`server/src/hooks.ts`](server/src/hooks.ts) — stdin JSON hook handlers for Claude Code and Cursor.
+- [`server/src/init.ts`](server/src/init.ts) — non-destructive 1-command hook & config installer.
+- [`server/src/diff.ts`](server/src/diff.ts) — positional Myers line-diff engine.
+- [`server/src/quickFix.ts`](server/src/quickFix.ts) — quote-aware Secret Quick Fix edit builder.
+- [`server/src/packageInfo.ts`](server/src/packageInfo.ts) — monorepo dependency, `tsconfig` path alias, and `#` subpath import resolver.
+- [`server/src/report.ts`](server/src/report.ts) — CLI arg parser, exit-code logic, and Pretty / JSON / SARIF 2.1.0 formatters.
+- [`server/src/llm.ts`](server/src/llm.ts) — BYOK Claude / OpenAI / Gemini client.
+- [`action.yml`](action.yml) — reusable composite GitHub Action with SARIF upload.
 
 ## License
 

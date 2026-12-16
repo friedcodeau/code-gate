@@ -2,7 +2,7 @@
   "name": "ai-quality-gate",
   "displayName": "AI Quality Gate",
   "description": "Audits AI-generated code diffs to prevent vibe coding leakage.",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "publisher": "friedcode",
   "author": "ithadu",
   "license": "MIT",
@@ -43,6 +43,16 @@
     "ai-quality-gate": "./dist/cli.js"
   },
   "contributes": {
+    "commands": [
+      {
+        "command": "aiQualityGate.setApiKey",
+        "title": "AI Quality Gate: Set API Key"
+      },
+      {
+        "command": "aiQualityGate.clearApiKey",
+        "title": "AI Quality Gate: Clear API Key"
+      }
+    ],
     "configuration": {
       "type": "object",
       "title": "AI Quality Gate",
@@ -67,6 +77,7 @@
         "aiQualityGate.apiKey": {
           "type": "string",
           "default": "",
+          "deprecationMessage": "Deprecated: Run the 'AI Quality Gate: Set API Key' command to store your API key securely in VS Code SecretStorage.",
           "description": "API key for the selected LLM provider (Claude, OpenAI, or Gemini)."
         },
         "aiQualityGate.llmModel": {
@@ -92,7 +103,7 @@
             "Only surface local findings on lines that differ from the file's committed git HEAD version. New/untracked files are audited in full."
           ],
           "default": "fullDocument",
-          "description": "Scope of local auditing. 'changedLines' diffs against the in-session baseline; 'gitDiff' diffs against git HEAD. Both focus the gate on newly introduced (e.g. AI-pasted) code."
+          "description": "Scope of auditing. 'changedLines' diffs against the in-session baseline; 'gitDiff' diffs against git HEAD. Both focus the gate on newly introduced (e.g. AI-pasted) code."
         },
         "aiQualityGate.debounceMs": {
           "type": "number",
@@ -120,8 +131,9 @@
     "vscode:prepublish": "npm run compile",
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
-    "test": "node esbuild.js --test && node dist/checks.test.js",
+    "test": "node esbuild.js --test && node --test dist/checks.test.js",
     "audit": "node dist/cli.js",
+    "build:npm": "node scripts/build-npm-pkg.js",
     "package": "NODE_ENV=production vsce package --no-dependencies"
   },
   "dependencies": {

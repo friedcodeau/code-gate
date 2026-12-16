@@ -1,0 +1,67 @@
+const esbuild = require('esbuild');
+const fs = require('fs');
+const path = require('path');
+
+const rootDir = path.resolve(__dirname, '..');
+const outDir = path.join(rootDir, 'dist-npm');
+
+async function main() {
+  const rootPkg = JSON.parse(
+    fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')
+  );
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const cliOut = path.join(outDir, 'cli.js');
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'server', 'src', 'cli.ts')],
+    outfile: cliOut,
+    bundle: true,
+    minify: true,
+    sourcemap: false,
+    platform: 'node',
+    format: 'cjs',
+    banner: { js: '#!/usr/bin/env node' },
+  });
+  fs.chmodSync(cliOut, 0o755);
+
+  fs.copyFileSync(path.join(rootDir, 'README.md'), path.join(outDir, 'README.md'));
+  fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(outDir, 'LICENSE'));
+
+  const npmPkg = {
+    name: '@friedcode/code-gate',
+    version: rootPkg.version,
+    description:
+      'Deterministic AI code quality gate CLI — catches hardcoded secrets, hallucinated imports, unsafe code, and semantic bugs in pre-commit and CI.',
+    license: rootPkg.license,
+    author: rootPkg.author,
+    repository: rootPkg.repository,
+    bugs: rootPkg.bugs,
+    homepage: rootPkg.homepage,
+    keywords: rootPkg.keywords,
+    bin: {
+      'code-gate': './cli.js',
+      'ai-quality-gate': './cli.js',
+    },
+    files: ['cli.js', 'README.md', 'LICENSE'],
+    engines: {
+      node: '>=18.0.0',
+    },
+    publishConfig: {
+      access: 'public',
+    },
+  };
+
+  fs.writeFileSync(
+    path.join(outDir, 'package.json'),
+    JSON.stringify(npmPkg, null, 2) + '\n',
+    'utf8'
+  );
+  console.log(`Built @friedcode/code-gate@${rootPkg.version} in ${outDir}`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

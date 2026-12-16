@@ -1,8 +1,19 @@
-// Pure, dependency-free analysis helpers for the AI Quality Gate language server.
+// Pure analysis helpers for the AI Quality Gate language server and CLI.
 //
-// Nothing in this file imports `vscode-languageserver`, so it can be unit-tested
-// directly with Node (see checks.test.ts). The server (server.ts) wires these
-// results into LSP Diagnostics.
+// Structural checks (eval, command injection, empty catch, undeclared imports)
+// run against the TypeScript/JavaScript AST via `astChecks.ts` when the source
+// parses cleanly, and fall back to comment-stripped regex scanners mid-edit.
+
+import type { TSESTree } from '@typescript-eslint/typescript-estree';
+import {
+  NODE_BUILTIN_MODULES,
+  tryParseAst,
+  collectAstFindings,
+  isKnownSpecifier,
+} from './astChecks';
+import { computeChangedLines } from './diff';
+
+export { NODE_BUILTIN_MODULES, computeChangedLines };
 
 export interface SecretFinding {
   /** Character offset (inclusive) where the match starts. */
@@ -36,10 +47,23 @@ const SECRET_PATTERNS: SecretPattern[] = [
   { name: 'private key block', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/g },
 ];
 
-/** Scan text for hardcoded credentials. */
-export function scanSecrets(text: string): SecretFinding[] {
+/** Scan text for hardcoded credentials (built-in + optional custom patterns). */
+export function scanSecrets(
+  text: string,
+  customPatterns?: Array<{ name: string; pattern: string }>
+): SecretFinding[] {
   const findings: SecretFinding[] = [];
-  for (const { name, re } of SECRET_PATTERNS) {
+  const allPatterns: SecretPattern[] = [...SECRET_PATTERNS];
+  if (customPatterns) {
+    for (const cp of customPatterns) {
+      try {
+        allPatterns.push({ name: cp.name, re: new RegExp(cp.pattern, 'g') });
+      } catch {
+        // Ignore invalid user-configured regex patterns.
+      }
+    }
+  }
+  for (const { name, re } of allPatterns) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
@@ -61,8 +85,10 @@ export function scanSecrets(text: string): SecretFinding[] {
 // (SECRET_PATTERNS above), e.g. a raw hex/base64 API key from a provider we
 // don't special-case. Only fires on assignments to credential-like names, and
 // requires high character-entropy, to keep false positives low.
-const CREDENTIAL_NAME_RE = /(?:const|let|var|public|private|readonly)?\s*[\w.]*(key|token|secret|password|passwd|credential|apikey|auth)[\w]*\s*[:=]\s*['"]([^'"]{20,})['"]/gi;
-const PLACEHOLDER_VALUE_RE = /^(x+|0+|1+|\*+|\.+|-+)$|your|example|changeme|placeholder|dummy|sample|<[^>]+>|\$\{/i;
+const CREDENTIAL_NAME_RE =
+  /(?:const|let|var|public|private|readonly)?\s*[\w.]*(key|token|secret|password|passwd|credential|apikey|auth)[\w]*\s*[:=]\s*['"]([^'"]{20,})['"]/gi;
+const PLACEHOLDER_VALUE_RE =
+  /^(x+|0+|1+|\*+|\.+|-+)$|your|example|changeme|placeholder|dummy|sample|<[^>]+>|\$\{/i;
 
 function shannonEntropy(s: string): number {
   const freq = new Map<string, number>();
@@ -83,23 +109,33 @@ function shannonEntropy(s: string): number {
  * prefix from `scanSecrets`. Catches hardcoded credentials for providers not
  * on that list.
  */
-export function scanEntropySecrets(text: string): SecretFinding[] {
+export function scanEntropySecrets(text: string, entropyThreshold = 3.4): SecretFinding[] {
   const findings: SecretFinding[] = [];
   CREDENTIAL_NAME_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = CREDENTIAL_NAME_RE.exec(text)) !== null) {
     const value = m[2];
-    if (PLACEHOLDER_VALUE_RE.test(value) || shannonEntropy(value) < 3.4) {
+    if (PLACEHOLDER_VALUE_RE.test(value) || shannonEntropy(value) < entropyThreshold) {
       continue;
     }
     const valueStart = m.index + m[0].lastIndexOf(value);
     findings.push({
       start: valueStart,
       end: valueStart + value.length,
-      message: `AI Quality Gate: Possible hardcoded secret (high-entropy value assigned to a credential-like name). Do not commit AI-generated credentials — move it to an environment variable.`,
+      message:
+        'AI Quality Gate: Possible hardcoded secret (high-entropy value assigned to a credential-like name). Do not commit AI-generated credentials — move it to an environment variable.',
     });
   }
   return findings;
+}
+
+function overlapsAny(candidate: SecretFinding, existing: SecretFinding[]): boolean {
+  for (const item of existing) {
+    if (candidate.start < item.end && item.start < candidate.end) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -108,9 +144,7 @@ export function scanEntropySecrets(text: string): SecretFinding[] {
  * positions into the original text) while leaving string/template literal
  * contents untouched — otherwise a comment like `// http://example.com`
  * would be mistaken for a line comment starting at the `//` inside the URL.
- * Used to keep the code-shape scanners (eval, empty catch, command
- * injection) from matching prose that merely *talks about* those patterns in
- * a comment or docstring, e.g. a doc comment illustrating `eval(...)`.
+ * Used as the fallback when the AST parser cannot parse incomplete edits.
  */
 function stripComments(text: string): string {
   let out = '';
@@ -163,7 +197,7 @@ function stripComments(text: string): string {
   return out;
 }
 
-/** Matches `eval(...)` calls — rarely necessary and a common injection vector. */
+/** Matches `eval(...)` calls — regex fallback when AST cannot be parsed. */
 export function scanEval(rawText: string): SecretFinding[] {
   const text = stripComments(rawText);
   const findings: SecretFinding[] = [];
@@ -173,7 +207,8 @@ export function scanEval(rawText: string): SecretFinding[] {
     findings.push({
       start: m.index,
       end: m.index + m[0].length,
-      message: `AI Quality Gate: Use of eval() is a security risk and rarely necessary — avoid executing dynamic strings as code.`,
+      message:
+        'AI Quality Gate: Use of eval() is a security risk and rarely necessary — avoid executing dynamic strings as code.',
     });
   }
   return findings;
@@ -181,8 +216,7 @@ export function scanEval(rawText: string): SecretFinding[] {
 
 /**
  * Matches child_process exec/execSync calls whose command string contains
- * template-literal interpolation — a common command-injection shape AI
- * generators introduce when building shell commands from user input.
+ * template-literal interpolation — regex fallback when AST cannot be parsed.
  */
 export function scanCommandInjection(rawText: string): SecretFinding[] {
   const text = stripComments(rawText);
@@ -193,13 +227,14 @@ export function scanCommandInjection(rawText: string): SecretFinding[] {
     findings.push({
       start: m.index,
       end: m.index + m[0].length,
-      message: `AI Quality Gate: Shell command built with string interpolation — validate/escape input or use execFile with an argument array to avoid command injection.`,
+      message:
+        'AI Quality Gate: Shell command built with string interpolation — validate/escape input or use execFile with an argument array to avoid command injection.',
     });
   }
   return findings;
 }
 
-/** Matches empty `catch { }` blocks that silently swallow errors. */
+/** Matches empty `catch { }` blocks that silently swallow errors — regex fallback. */
 export function scanEmptyCatch(rawText: string): SecretFinding[] {
   const text = stripComments(rawText);
   const findings: SecretFinding[] = [];
@@ -209,7 +244,8 @@ export function scanEmptyCatch(rawText: string): SecretFinding[] {
     findings.push({
       start: m.index,
       end: m.index + m[0].length,
-      message: `AI Quality Gate: Empty catch block silently swallows errors — at least log or rethrow.`,
+      message:
+        'AI Quality Gate: Empty catch block silently swallows errors — at least log or rethrow.',
     });
   }
   return findings;
@@ -232,7 +268,8 @@ export function scanPlaceholders(text: string): SecretFinding[] {
       findings.push({
         start: m.index,
         end: m.index + m[0].length,
-        message: `AI Quality Gate: Placeholder left by an AI code generator — implement this before merging.`,
+        message:
+          'AI Quality Gate: Placeholder left by an AI code generator — implement this before merging.',
       });
     }
   }
@@ -251,6 +288,7 @@ export function scanImportSpecifiers(rawText: string): ImportRef[] {
   const refs: ImportRef[] = [];
   const patterns = [
     /\bfrom\s+['"]([^'"]+)['"]/g,
+    /\bimport\s+['"]([^'"]+)['"]/g,
     /\brequire\(\s*['"]([^'"]+)['"]\s*\)/g,
     /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g,
   ];
@@ -265,47 +303,26 @@ export function scanImportSpecifiers(rawText: string): ImportRef[] {
   return refs;
 }
 
-// Node built-in modules (with and without the `node:` prefix are both handled
-// by the caller stripping the prefix before lookup).
-export const NODE_BUILTIN_MODULES: Set<string> = new Set([
-  'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
-  'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'fs/promises',
-  'http', 'http2', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks',
-  'process', 'punycode', 'querystring', 'readline', 'readline/promises', 'repl', 'stream',
-  'stream/promises', 'string_decoder', 'sys', 'timers', 'timers/promises', 'tls',
-  'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
-]);
-
-function packageNameFromSpecifier(specifier: string): string {
-  const parts = specifier.split('/');
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-}
-
 /**
  * Flag imports that reference a package not declared in `knownPackages` (the
- * project's package.json dependencies) and that isn't a Node builtin. This is
- * a proxy for "hallucinated" imports — a package name an AI generator
- * invented or misremembered. Relative/absolute imports are always skipped.
+ * project's package.json dependencies) and that isn't a Node builtin, alias,
+ * `#` subpath import, or relative/absolute import.
  */
-export function findUnknownImports(text: string, knownPackages: Set<string>): SecretFinding[] {
+export function findUnknownImports(
+  text: string,
+  knownPackages: Set<string>,
+  pathAliasPrefixes?: string[],
+  subpathImports?: Set<string>
+): SecretFinding[] {
   const findings: SecretFinding[] = [];
   for (const ref of scanImportSpecifiers(text)) {
-    const spec = ref.specifier;
-    if (spec.startsWith('.') || spec.startsWith('/')) {
-      continue;
-    }
-    const bare = spec.startsWith('node:') ? spec.slice(5) : spec;
-    if (NODE_BUILTIN_MODULES.has(bare)) {
-      continue;
-    }
-    const pkgName = packageNameFromSpecifier(spec);
-    if (knownPackages.has(pkgName)) {
+    if (isKnownSpecifier(ref.specifier, knownPackages, pathAliasPrefixes, subpathImports)) {
       continue;
     }
     findings.push({
       start: ref.start,
       end: ref.end,
-      message: `AI Quality Gate: Import '${spec}' is not a declared dependency in package.json (or a Node builtin) — possible hallucinated import.`,
+      message: `AI Quality Gate: Import '${ref.specifier}' is not a declared dependency in package.json (or a Node builtin) — possible hallucinated import.`,
     });
   }
   return findings;
@@ -351,10 +368,18 @@ export function scanRepetition(text: string, threshold = 3): RepetitionFinding[]
   return findings;
 }
 
-export type FindingCode = 'secret' | 'repetition' | 'llm' | 'placeholder' | 'unsafe' | 'import';
+export type FindingCode =
+  | 'secret'
+  | 'repetition'
+  | 'llm'
+  | 'placeholder'
+  | 'unsafe'
+  | 'import'
+  | 'ai-cheat'
+  | 'slopsquat';
 
 /**
- * A unified finding shape shared by every consumer (the LSP server and the CLI).
+ * A unified finding shape shared by every consumer (the LSP server, CLI, and hooks).
  * Lines and characters are 0-based, matching LSP; the CLI converts to 1-based
  * for human/SARIF output.
  */
@@ -366,6 +391,8 @@ export interface Finding {
   endChar: number;
   message: string;
   code: FindingCode;
+  /** Fine-grained rule identifier (e.g. `ai-cheat/as-any`, `unsafe/weak-security`). */
+  ruleId?: string;
 }
 
 function computeLineStarts(text: string): number[] {
@@ -401,6 +428,26 @@ export interface LocalFindingsOptions {
    * when no package.json could be resolved).
    */
   knownPackages?: Set<string>;
+  /** Extra package names allowed by `.codegate.json` (`allowPackages`). */
+  allowPackages?: string[];
+  /** TypeScript/JS `compilerOptions.paths` / `baseUrl` prefixes to allow. */
+  pathAliasPrefixes?: string[];
+  /** Node `package.json` `#` subpath import keys. */
+  subpathImports?: Set<string>;
+  /** Optional path used to hint JSX vs non-JSX AST parsing and test/config exemptions. */
+  filePath?: string;
+  /** Optional pre-parsed AST (`null` forces regex fallback without parsing). */
+  ast?: TSESTree.Program | null;
+  /** Optional entropy threshold override for `scanEntropySecrets`. */
+  entropyThreshold?: number;
+  /** Optional user-defined regex secret patterns from `.codegate.json`. */
+  customSecretPatterns?: Array<{ name: string; pattern: string }>;
+}
+
+export interface LocalAuditResult {
+  findings: Finding[];
+  parseable: boolean;
+  ast: TSESTree.Program | undefined;
 }
 
 function pushOffsetFindings(
@@ -408,7 +455,8 @@ function pushOffsetFindings(
   hits: SecretFinding[],
   lineStarts: number[],
   severity: number,
-  code: FindingCode
+  code: FindingCode,
+  ruleId: string
 ): void {
   for (const h of hits) {
     const start = offsetToPosition(lineStarts, h.start);
@@ -421,28 +469,78 @@ function pushOffsetFindings(
       endChar: end.char,
       message: h.message,
       code,
+      ruleId,
     });
   }
 }
 
 /**
- * Run all deterministic local checks and return unified findings. This is the
- * single source of truth for the editor extension and the CLI gate, so both
- * surface identical results.
+ * Run all deterministic local checks and return unified findings alongside
+ * parseability / AST metadata so callers avoid parsing the file twice.
  */
-export function collectLocalFindings(text: string, opts: LocalFindingsOptions = {}): Finding[] {
+export function auditLocal(text: string, opts: LocalFindingsOptions = {}): LocalAuditResult {
   const lineStarts = computeLineStarts(text);
   const lines = text.split('\n');
   const findings: Finding[] = [];
 
-  pushOffsetFindings(findings, scanSecrets(text), lineStarts, 1, 'secret');
-  pushOffsetFindings(findings, scanEntropySecrets(text), lineStarts, 1, 'secret');
-  pushOffsetFindings(findings, scanEval(text), lineStarts, 1, 'unsafe');
-  pushOffsetFindings(findings, scanCommandInjection(text), lineStarts, 1, 'unsafe');
-  pushOffsetFindings(findings, scanEmptyCatch(text), lineStarts, 2, 'unsafe');
-  pushOffsetFindings(findings, scanPlaceholders(text), lineStarts, 2, 'placeholder');
-  if (opts.knownPackages) {
-    pushOffsetFindings(findings, findUnknownImports(text, opts.knownPackages), lineStarts, 1, 'import');
+  const patternSecrets = scanSecrets(text, opts.customSecretPatterns);
+  const entropySecrets = scanEntropySecrets(text, opts.entropyThreshold).filter(
+    h => !overlapsAny(h, patternSecrets)
+  );
+  pushOffsetFindings(findings, patternSecrets, lineStarts, 1, 'secret', 'secret/pattern');
+  pushOffsetFindings(findings, entropySecrets, lineStarts, 1, 'secret', 'secret/entropy');
+  pushOffsetFindings(findings, scanPlaceholders(text), lineStarts, 2, 'placeholder', 'placeholder/stub');
+
+  let knownPackages = opts.knownPackages;
+  if (knownPackages && opts.allowPackages && opts.allowPackages.length > 0) {
+    knownPackages = new Set(knownPackages);
+    for (const pkg of opts.allowPackages) {
+      knownPackages.add(pkg);
+    }
+  }
+
+  const ast =
+    opts.ast === null
+      ? undefined
+      : opts.ast !== undefined
+        ? opts.ast
+        : tryParseAst(text, opts.filePath);
+  const parseable = ast !== undefined;
+
+  if (ast) {
+    for (const h of collectAstFindings(ast, {
+      knownPackages,
+      pathAliasPrefixes: opts.pathAliasPrefixes,
+      subpathImports: opts.subpathImports,
+      filePath: opts.filePath,
+    })) {
+      const start = offsetToPosition(lineStarts, h.start);
+      const end = offsetToPosition(lineStarts, h.end);
+      findings.push({
+        severity: h.severity,
+        startLine: start.line,
+        startChar: start.char,
+        endLine: end.line,
+        endChar: end.char,
+        message: h.message,
+        code: h.code,
+        ruleId: h.ruleId,
+      });
+    }
+  } else {
+    pushOffsetFindings(findings, scanEval(text), lineStarts, 1, 'unsafe', 'unsafe/eval');
+    pushOffsetFindings(findings, scanCommandInjection(text), lineStarts, 1, 'unsafe', 'unsafe/cmd-injection');
+    pushOffsetFindings(findings, scanEmptyCatch(text), lineStarts, 2, 'unsafe', 'unsafe/empty-catch');
+    if (knownPackages) {
+      pushOffsetFindings(
+        findings,
+        findUnknownImports(text, knownPackages, opts.pathAliasPrefixes, opts.subpathImports),
+        lineStarts,
+        1,
+        'import',
+        'import/unknown'
+      );
+    }
   }
 
   for (const r of scanRepetition(text)) {
@@ -454,40 +552,20 @@ export function collectLocalFindings(text: string, opts: LocalFindingsOptions = 
       endChar: (lines[r.endLine] ?? '').length,
       message: r.message,
       code: 'repetition',
+      ruleId: 'repetition/loop',
     });
   }
 
-  return findings;
+  return { findings, parseable, ast };
 }
 
 /**
- * Compute the set of 0-based line indices in `current` that are new relative to
- * `baseline`. Uses a content multiset rather than positional comparison so that
- * inserting a block doesn't mark everything after it as "changed". This is the
- * basis of the `changedLines` audit mode — it lets the gate focus on freshly
- * introduced (e.g. AI-pasted) code instead of the whole file.
+ * Run all deterministic local checks and return unified findings. This is the
+ * single source of truth for the editor extension and the CLI gate, so both
+ * surface identical results.
  */
-export function computeChangedLines(baseline: string, current: string): Set<number> {
-  const changed = new Set<number>();
-  const baseCounts = new Map<string, number>();
-  for (const line of baseline.split('\n')) {
-    const key = line.trim();
-    baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
-  }
-  const currentLines = current.split('\n');
-  for (let i = 0; i < currentLines.length; i++) {
-    const key = currentLines[i].trim();
-    if (key === '') {
-      continue;
-    }
-    const remaining = baseCounts.get(key) ?? 0;
-    if (remaining > 0) {
-      baseCounts.set(key, remaining - 1);
-    } else {
-      changed.add(i);
-    }
-  }
-  return changed;
+export function collectLocalFindings(text: string, opts: LocalFindingsOptions = {}): Finding[] {
+  return auditLocal(text, opts).findings;
 }
 
 /**
@@ -520,15 +598,6 @@ export interface LlmFinding {
 }
 
 /**
- * Parse the raw text response from an LLM into validated findings. The LLM is
- * prompted to return a JSON array of `{ severity, line, endLine, message }`
- * objects (1-based lines). This function:
- * - Strips markdown code fences if the model wraps its output
- * - Parses JSON
- * - Validates each entry, dropping malformed ones
- * - Converts 1-based line numbers to 0-based and clamps to `[0, lineCount)`
- */
-/**
  * Coerce a parsed LLM response into the findings array. Accepts a bare array,
  * or an object that wraps the array under a common key (or any array-valued
  * property) — some providers and JSON response modes wrap output in an object.
@@ -553,6 +622,15 @@ function toFindingArray(parsed: unknown): unknown[] | undefined {
   return undefined;
 }
 
+/**
+ * Parse the raw text response from an LLM into validated findings. The LLM is
+ * prompted to return a JSON array of `{ severity, line, endLine, message }`
+ * objects (1-based lines). This function:
+ * - Strips markdown code fences if the model wraps its output
+ * - Parses JSON
+ * - Validates each entry, dropping malformed ones
+ * - Converts 1-based line numbers to 0-based and clamps to `[0, lineCount)`
+ */
 export function parseLlmFindings(rawText: string, lineCount: number): LlmFinding[] {
   const stripped = rawText
     .replace(/^```(?:json)?\s*\n?/i, '')

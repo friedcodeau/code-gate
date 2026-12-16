@@ -1,0 +1,146 @@
+name: 'AI Quality Gate'
+description: 'Deterministic guardrail for AI-generated code — catches secrets, AI shortcuts, unsafe patterns, hallucinated imports, and npm slopsquatting.'
+author: 'Fried Code'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  base:
+    description: 'Base git ref to diff against (defaults to PR base_ref on pull_request events).'
+    required: false
+    default: ''
+  files:
+    description: 'Optional space-separated file paths to audit instead of git diff.'
+    required: false
+    default: ''
+  all:
+    description: 'Audit entire files instead of only changed lines.'
+    required: false
+    default: 'false'
+  fail-on:
+    description: 'Minimum severity to fail the workflow: error | warning | info | never.'
+    required: false
+    default: 'error'
+  format:
+    description: 'Output format: pretty | json | sarif.'
+    required: false
+    default: 'sarif'
+  sarif-file:
+    description: 'Path to write SARIF output when format=sarif.'
+    required: false
+    default: 'code-gate-results.sarif'
+  upload-sarif:
+    description: 'Upload SARIF file to GitHub Code Scanning when format=sarif.'
+    required: false
+    default: 'true'
+  slopsquat:
+    description: 'Enable npm registry slopsquatting checks on newly added dependencies.'
+    required: false
+    default: 'true'
+  offline:
+    description: 'Disable network checks.'
+    required: false
+    default: 'false'
+  config:
+    description: 'Optional path to a .codegate.json config file.'
+    required: false
+    default: ''
+  llm:
+    description: 'Enable the optional LLM semantic layer.'
+    required: false
+    default: 'false'
+  provider:
+    description: 'LLM provider: claude | openai | gemini.'
+    required: false
+    default: ''
+  model:
+    description: 'Optional LLM model override.'
+    required: false
+    default: ''
+  api-key:
+    description: 'API key for the selected LLM provider (pass via GitHub secrets).'
+    required: false
+    default: ''
+
+outputs:
+  sarif-file:
+    description: 'Path to the generated SARIF file (when format=sarif).'
+    value: ${{ inputs.sarif-file }}
+  exit-code:
+    description: 'Exit code returned by AI Quality Gate (0 = pass, 1 = findings, 2 = error).'
+    value: ${{ steps.gate.outputs.exit_code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run AI Quality Gate
+      id: gate
+      shell: bash
+      env:
+        AI_QUALITY_GATE_API_KEY: ${{ inputs.api-key }}
+        AI_QUALITY_GATE_PROVIDER: ${{ inputs.provider }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_ALL: ${{ inputs.all }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_SLOPSQUAT: ${{ inputs.slopsquat }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_LLM: ${{ inputs.llm }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MODEL: ${{ inputs.model }}
+        GH_BASE_REF: ${{ github.base_ref }}
+      run: |
+        ARGS=()
+        if [ -n "$INPUT_BASE" ]; then
+          ARGS+=(--base "$INPUT_BASE")
+        elif [ -n "$GH_BASE_REF" ] && [ -z "$INPUT_FILES" ]; then
+          ARGS+=(--base "origin/$GH_BASE_REF")
+        fi
+        if [ "$INPUT_ALL" = "true" ]; then ARGS+=(--all); fi
+        if [ "$INPUT_SLOPSQUAT" = "false" ]; then ARGS+=(--no-slopsquat); fi
+        if [ "$INPUT_OFFLINE" = "true" ]; then ARGS+=(--offline); fi
+        if [ -n "$INPUT_CONFIG" ]; then ARGS+=(--config "$INPUT_CONFIG"); fi
+        if [ "$INPUT_LLM" = "true" ]; then ARGS+=(--llm); fi
+        if [ -n "$INPUT_PROVIDER" ]; then ARGS+=(--provider "$INPUT_PROVIDER"); fi
+        if [ -n "$INPUT_MODEL" ]; then ARGS+=(--model "$INPUT_MODEL"); fi
+        ARGS+=(--fail-on "$INPUT_FAIL_ON")
+        ARGS+=(--format "$INPUT_FORMAT")
+
+        if [ -n "$INPUT_FILES" ]; then
+          # shellcheck disable=SC2206
+          FILE_ARR=($INPUT_FILES)
+          ARGS+=("${FILE_ARR[@]}")
+        fi
+
+        if [ -f "${{ github.action_path }}/dist/cli.js" ]; then
+          CMD=(node "${{ github.action_path }}/dist/cli.js")
+        else
+          CMD=(npx -y @friedcode/code-gate)
+        fi
+
+        set +e
+        if [ "$INPUT_FORMAT" = "sarif" ]; then
+          "${CMD[@]}" "${ARGS[@]}" > "$INPUT_SARIF_FILE"
+          STATUS=$?
+        else
+          "${CMD[@]}" "${ARGS[@]}"
+          STATUS=$?
+        fi
+        set -e
+        echo "exit_code=$STATUS" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.format == 'sarif' && inputs.upload-sarif == 'true'
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Enforce gate exit status
+      if: steps.gate.outputs.exit_code != '0'
+      shell: bash
+      run: exit "${{ steps.gate.outputs.exit_code }}"
