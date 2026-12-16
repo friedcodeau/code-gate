@@ -122,8 +122,8 @@ runs:
         fi
 
         # dist/ is gitignored, so a tag checkout of this action does not contain
-        # dist/cli.js. Build it on the runner instead of requiring a published
-        # npm package (which does not exist until the release job finishes).
+        # dist/cli.js. Build it on the runner. Do not npx the CLI: @friedcode/code-gate
+        # is not published to npm.
         ACTION_PATH="${{ github.action_path }}"
         if [ -f "$ACTION_PATH/dist/cli.js" ]; then
           CLI="$ACTION_PATH/dist/cli.js"
