@@ -76,6 +76,136 @@ function renderSimplePage(title: string, heading: string, body: string): Respons
   );
 }
 
+function renderLandingPage(model: string, thinkingLevel: string): Response {
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Quality Gate API</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0b0e14;
+      color: #e6edf3;
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      max-width: 600px;
+      width: 100%;
+      background: #131822;
+      border: 1px solid #263042;
+      border-radius: 14px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #3fb950;
+      background: rgba(63, 185, 80, 0.12);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      border-radius: 999px;
+      padding: 4px 12px;
+      margin-bottom: 16px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #3fb950;
+    }
+    h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: -0.02em; }
+    p { margin: 0 0 16px; color: #9aa7b8; line-height: 1.6; font-size: 14px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin: 20px 0;
+    }
+    .stat {
+      background: #0d1118;
+      border: 1px solid #222b3a;
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #6e7b8c; }
+    .stat-val { font-size: 14px; font-weight: 600; margin-top: 4px; color: #e6edf3; }
+    pre {
+      background: #0d1118;
+      border: 1px solid #222b3a;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      color: #79c0ff;
+      overflow-x: auto;
+      margin: 0 0 20px;
+    }
+    .links { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid #303b4e;
+      color: #e6edf3;
+      background: #1b2332;
+    }
+    .btn-primary { background: #238636; border-color: #2ea043; color: #fff; }
+    .btn:hover { filter: brightness(1.1); }
+    .footer { margin-top: 22px; font-size: 12px; color: #6e7b8c; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge"><span class="dot"></span> API Online</div>
+    <h1>AI Quality Gate Cloud API</h1>
+    <p>Managed Pro backend for the <strong>AI Quality Gate</strong> VS Code / Cursor extension and CLI — deterministic AST guardrails, npm slopsquatting defense, and diff-scoped semantic code reviews.</p>
+    <div class="grid">
+      <div class="stat">
+        <div class="stat-label">Review Model</div>
+        <div class="stat-val">${model} (${thinkingLevel})</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Managed Pro</div>
+        <div class="stat-val">$10/mo + Opt-In PAYG</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Privacy</div>
+        <div class="stat-val">Zero Code Retention</div>
+      </div>
+    </div>
+    <pre>npx -y @friedcodeau/code-gate init --all</pre>
+    <div class="links">
+      <a class="btn btn-primary" href="https://marketplace.visualstudio.com/items?itemName=friedcode.ai-quality-gate">VS Code Marketplace</a>
+      <a class="btn" href="https://open-vsx.org/extension/friedcode/ai-quality-gate">Open VSX</a>
+      <a class="btn" href="https://www.npmjs.com/package/@friedcodeau/code-gate">npm CLI</a>
+      <a class="btn" href="https://github.com/friedcodeau/code-gate">GitHub</a>
+      <a class="btn" href="/health">Health JSON</a>
+    </div>
+    <p class="footer">Source code and review findings are never logged or stored on our servers. Local checks and BYOK remain free forever.</p>
+  </main>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+  });
+}
+
 async function handleAuthStart(request: Request, env: AppEnv): Promise<Response> {
   if (!env.GITHUB_CLIENT_ID) {
     return jsonResponse({ error: 'GitHub OAuth is not configured on this server.' }, 503);
@@ -468,6 +598,29 @@ export default {
     const method = request.method.toUpperCase();
 
     try {
+      if (method === 'GET' && pathname === '/') {
+        const model = env.GEMINI_MODEL || 'gemini-4-neon';
+        const thinkingLevel = env.GEMINI_THINKING_LEVEL || 'high';
+        const accept = request.headers.get('Accept') ?? '';
+        if (accept.includes('text/html')) {
+          return renderLandingPage(model, thinkingLevel);
+        }
+        return jsonResponse({
+          ok: true,
+          service: 'ai-quality-gate-cloud',
+          model,
+          thinkingLevel,
+          privacy: 'zero-code-retention',
+          endpoints: {
+            health: '/health',
+            auth: '/auth/start',
+            quota: '/v1/quota',
+            review: '/v1/review',
+          },
+          docs: 'https://github.com/friedcodeau/code-gate',
+        });
+      }
+
       if (method === 'GET' && pathname === '/health') {
         return jsonResponse({
           ok: true,

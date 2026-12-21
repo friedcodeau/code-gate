@@ -337,4 +337,36 @@ describe('Gemini 4 Neon pricing & Cloudflare Worker billing lifecycle', () => {
     expect(await verifyStripeWebhookSignature(body, oldSig, secret)).toBe(false);
     expect(await verifyStripeWebhookSignature(body, 't=123,v1=deadbeef', secret)).toBe(false);
   });
+
+  it('serves an HTML landing page to browsers and JSON info to API clients on GET /', async () => {
+    const testEnv = buildTestEnv();
+    let ctx = createExecutionContext();
+    let res = await worker.fetch(
+      new Request('https://api.codegate.friedcode.au/', {
+        headers: { Accept: 'text/html,application/xhtml+xml' },
+      }),
+      testEnv,
+      ctx
+    );
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('text/html');
+    const html = await res.text();
+    expect(html).toContain('AI Quality Gate Cloud API');
+    expect(html).toContain('Zero Code Retention');
+
+    ctx = createExecutionContext();
+    res = await worker.fetch(
+      new Request('https://api.codegate.friedcode.au/', {
+        headers: { Accept: 'application/json' },
+      }),
+      testEnv,
+      ctx
+    );
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as any;
+    expect(json.ok).toBe(true);
+    expect(json.privacy).toBe('zero-code-retention');
+  });
 });
