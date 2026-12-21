@@ -30,7 +30,7 @@ async function main() {
   fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(outDir, 'LICENSE'));
 
   const npmPkg = {
-    name: '@friedcode/code-gate',
+    name: '@friedcodeau/code-gate',
     version: rootPkg.version,
     description:
       'Deterministic AI code quality gate CLI — catches hardcoded secrets, hallucinated imports, unsafe code, and semantic bugs in pre-commit and CI.',
@@ -58,7 +58,7 @@ async function main() {
     JSON.stringify(npmPkg, null, 2) + '\n',
     'utf8'
   );
-  console.log(`Built @friedcode/code-gate@${rootPkg.version} in ${outDir}`);
+  console.log(`Built @friedcodeau/code-gate@${rootPkg.version} in ${outDir}`);
 }
 
 main().catch((err) => {

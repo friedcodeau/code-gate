@@ -18,9 +18,9 @@ name: Release
 # 3. Add the repository Actions secret OVSX_PAT (publish rights for that namespace).
 # 4. Push a tag `vX.Y.Z` that matches package.json `version`.
 #
-# npm publish is off. `@friedcode/code-gate` is not published. To turn it back
+# npm publish is off. `@friedcodeau/code-gate` is not published. To turn it back
 # on later, set the Actions variable PUBLISH_NPM to the string true and add
-# the NPM_TOKEN secret (publish rights for @friedcode/code-gate). The steps
+# the NPM_TOKEN secret (publish rights for @friedcodeau/code-gate). The steps
 # gated by that variable then verify the token and publish dist-npm. Do not
 # npm-publish the extension root; it is "private": true and prepublishOnly
 # refuses `npm publish` of ai-quality-gate.
@@ -176,8 +176,8 @@ jobs:
           set -euo pipefail
           npm whoami --registry https://registry.npmjs.org
           version="${{ steps.version.outputs.version }}"
-          if npm view "@friedcode/code-gate@${version}" version >/dev/null 2>&1; then
-            echo "@friedcode/code-gate@${version} is already on npm; publish will be skipped."
+          if npm view "@friedcodeau/code-gate@${version}" version >/dev/null 2>&1; then
+            echo "@friedcodeau/code-gate@${version} is already on npm; publish will be skipped."
           else
             npm publish ./dist-npm --dry-run --access public
           fi
@@ -212,8 +212,8 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.version.outputs.version }}"
-          if npm view "@friedcode/code-gate@${version}" version >/dev/null 2>&1; then
-            echo "@friedcode/code-gate@${version} is already published."
+          if npm view "@friedcodeau/code-gate@${version}" version >/dev/null 2>&1; then
+            echo "@friedcodeau/code-gate@${version} is already published."
           else
             npm publish ./dist-npm --access public
           fi

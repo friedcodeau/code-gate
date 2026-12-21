@@ -21,7 +21,7 @@ export interface InitResult {
   messages: string[];
 }
 
-const DEFAULT_COMMAND_PREFIX = 'npx -y @friedcode/code-gate';
+const DEFAULT_COMMAND_PREFIX = 'npx -y @friedcodeau/code-gate';
 
 const STARTER_CONFIG = {
   extends: 'recommended',

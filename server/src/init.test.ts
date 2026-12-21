@@ -60,7 +60,7 @@ test('runInit merges hooks non-destructively into existing Claude/Cursor configs
     // Passing --force overwrites pre-commit hook cleanly.
     const forced = runInit({ cwd: dir, preCommit: true, force: true });
     assert.equal(forced.updated.length, 1);
-    assert.ok(fs.readFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), 'utf8').includes('@friedcode/code-gate'));
+    assert.ok(fs.readFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), 'utf8').includes('@friedcodeau/code-gate'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

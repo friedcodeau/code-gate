@@ -203,7 +203,7 @@
     "audit": "node dist/cli.js",
     "build:npm": "node scripts/build-npm-pkg.js",
     "package": "NODE_ENV=production vsce package --no-dependencies",
-    "prepublishOnly": "node -e \"console.error('Refusing to npm-publish the extension root. The name ai-quality-gate belongs to another project. The CLI is published from dist-npm as @friedcode/code-gate.'); process.exit(1)\""
+    "prepublishOnly": "node -e \"console.error('Refusing to npm-publish the extension root. The name ai-quality-gate belongs to another project. The CLI is published from dist-npm as @friedcodeau/code-gate.'); process.exit(1)\""
   },
   "dependencies": {
     "@typescript-eslint/typescript-estree": "^7.1.0",
