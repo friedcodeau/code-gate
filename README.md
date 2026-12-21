@@ -59,7 +59,7 @@ reviewers.
 
 Works on JavaScript / TypeScript, JSX / TSX, and `package.json`.
 
-> **Status:** v0.2.0 — Agent Guardrail + Managed Pro release (`init`, Claude Code / Cursor
+> **Status:** v0.2.1 — Agent Guardrail + Managed Pro release (`init`, Claude Code / Cursor
 > hooks, `.codegate.json`, AI-cheat rules, npm slopsquatting defense, workspace/git-diff
 > editor audits, expanded Quick Fixes, reusable GitHub Action, and Cloudflare Worker billing
 > & Gemini 4 Neon proxy in `cloud/`).
@@ -87,8 +87,8 @@ Install `friedcode.ai-quality-gate` from the **VS Code Marketplace** or **Open V
 git clone https://github.com/friedcodeau/code-gate.git
 cd code-gate
 npm install
-npm run package          # produces ai-quality-gate-0.2.0.vsix
-code --install-extension ai-quality-gate-0.2.0.vsix
+npm run package          # produces ai-quality-gate-0.2.1.vsix
+code --install-extension ai-quality-gate-0.2.1.vsix
 ```
 
 To enable semantic AI reviews in your editor:
@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: friedcodeau/code-gate@v0.2.0
+      - uses: friedcodeau/code-gate@v0.2.1
         with:
           fail-on: error
           upload-sarif: true
