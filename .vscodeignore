@@ -5,6 +5,7 @@ action.yml
 HANDOFF.md
 client/**
 server/**
+cloud/**
 cloud-backend-mock/**
 samples/**
 scripts/**

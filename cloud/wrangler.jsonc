@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "code-gate-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-21",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "code-gate-billing",
+      "database_id": "b643fbea-130a-4969-a601-fac42d2076b8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://api.codegate.friedcode.au",
+    "INCLUDED_MONTHLY_MICROS": "10000000",
+    "DEFAULT_PAYG_CAP_MICROS": "25000000",
+    "MARKUP_BPS": "13500",
+    "GEMINI_MODEL": "gemini-4-neon",
+    "GEMINI_THINKING_LEVEL": "high",
+    "GEMINI_API_BASE_URL": "https://generativelanguage.googleapis.com/v1",
+    "STRIPE_API_BASE_URL": "https://api.stripe.com",
+    "STRIPE_METER_EVENT_NAME": "code_gate_ai_micros",
+    "STRIPE_PRICE_ID_PAYG_METERED": "price_1Up6AzJ0fTKUewHaQ7QqHdKm"
+  }
+  // Configure secrets via `wrangler secret put`:
+  // - GEMINI_API_KEY
+  // - STRIPE_SECRET_KEY
+  // - STRIPE_WEBHOOK_SECRET
+  // - STRIPE_PRICE_ID_PRO_MONTHLY
+  // - GITHUB_CLIENT_ID
+  // - GITHUB_CLIENT_SECRET
+}

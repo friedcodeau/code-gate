@@ -179,21 +179,35 @@ async function runLlmLayer(
   content: string,
   displayPath: string,
   opts: CliOptions,
-  lineCount: number
+  lineCount: number,
+  changedLines?: Set<number>
 ): Promise<Finding[]> {
-  const provider = (opts.provider ?? process.env.AI_QUALITY_GATE_PROVIDER ?? 'none') as LlmProvider;
-  const apiKey = process.env.AI_QUALITY_GATE_API_KEY ?? '';
+  const provider = (
+    opts.provider ??
+    process.env.AI_QUALITY_GATE_PROVIDER ??
+    (process.env.CODE_GATE_TOKEN ? 'managed' : 'none')
+  ) as LlmProvider;
+  const apiKey =
+    provider === 'managed'
+      ? (process.env.CODE_GATE_TOKEN ?? process.env.AI_QUALITY_GATE_API_KEY ?? '')
+      : (process.env.AI_QUALITY_GATE_API_KEY ?? '');
   if (provider === 'none' || !apiKey) {
     return [];
   }
+  const endpointOverride =
+    provider === 'managed'
+      ? (process.env.CODE_GATE_ENDPOINT ?? process.env.AI_QUALITY_GATE_ENDPOINT ?? '')
+      : (process.env.AI_QUALITY_GATE_ENDPOINT ?? '');
   const llmFindings = await callLlm(
     content,
     displayPath,
     {
       provider,
       apiKey,
-      endpointOverride: process.env.AI_QUALITY_GATE_ENDPOINT ?? '',
+      endpointOverride,
       model: opts.model ?? '',
+      changedLines,
+      thinkingLevel: provider === 'managed' ? 'high' : undefined,
     },
     lineCount,
     { info: () => {}, error: (m: string) => console.error(`[ai-quality-gate] ${m}`) }
@@ -273,7 +287,7 @@ async function auditFile(
   const hasChangedLines = changed === undefined || changed.size > 0;
   if (opts.llm && localAudit.parseable && hasChangedLines) {
     const llm = applyConfigAndSuppressions(
-      await runLlmLayer(content, target.displayPath, opts, content.split('\n').length),
+      await runLlmLayer(content, target.displayPath, opts, content.split('\n').length, changed),
       content,
       config
     );

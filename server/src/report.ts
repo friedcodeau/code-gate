@@ -35,7 +35,7 @@ export interface SarifRuleDescriptor {
   defaultConfiguration: { level: 'error' | 'warning' | 'note' };
 }
 
-export const TOOL_VERSION = '0.1.0';
+export const TOOL_VERSION = '0.2.0';
 
 export const SARIF_RULES: SarifRuleDescriptor[] = [
   {
@@ -387,8 +387,8 @@ Options:
   --no-slopsquat       Skip npm registry slopsquatting checks on changed package.json
   --offline            Skip all network checks (slopsquatting)
   --llm                Enable the LLM semantic layer
-                       (reads AI_QUALITY_GATE_API_KEY and --provider / AI_QUALITY_GATE_PROVIDER)
-  --provider <name>    claude | openai | gemini
+                       (reads CODE_GATE_TOKEN for managed Pro, or AI_QUALITY_GATE_API_KEY + --provider)
+  --provider <name>    managed | claude | openai | gemini
   --model <name>       Override the provider's default model
   --format <fmt>       pretty | json | sarif        (default: pretty)
   --fail-on <level>    error | warning | info | never (default: error)
@@ -400,6 +400,8 @@ Exit codes:
   2  Usage or runtime error (or agent hook block in 'hook' subcommand)
 
 Environment:
-  AI_QUALITY_GATE_API_KEY    API key for the LLM provider
+  CODE_GATE_TOKEN            Managed Pro Bearer token (defaults provider to 'managed')
+  CODE_GATE_ENDPOINT         Override the managed Pro API URL (default: https://api.codegate.friedcode.au)
+  AI_QUALITY_GATE_API_KEY    API key for a BYOK LLM provider
   AI_QUALITY_GATE_PROVIDER   Default provider if --provider is omitted
   AI_QUALITY_GATE_ENDPOINT   Override the provider API URL`;

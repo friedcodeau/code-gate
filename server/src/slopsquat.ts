@@ -610,6 +610,7 @@ export async function checkPackagesSlopsquat(
       message: risk.message,
       code: 'slopsquat' as const,
       ruleId: 'slopsquat/npm',
+      packageName: target.name,
     };
   });
 

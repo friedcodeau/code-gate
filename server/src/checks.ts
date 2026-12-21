@@ -463,6 +463,8 @@ export interface Finding {
   code: FindingCode;
   /** Fine-grained rule identifier (e.g. `ai-cheat/as-any`, `unsafe/weak-security`). */
   ruleId?: string;
+  /** Offending npm package name for `import/unknown` and `slopsquat/npm` findings. */
+  packageName?: string;
 }
 
 function computeLineStarts(text: string): number[] {
@@ -595,6 +597,7 @@ export function auditLocal(text: string, opts: LocalFindingsOptions = {}): Local
         message: h.message,
         code: h.code,
         ruleId: h.ruleId,
+        ...(h.packageName ? { packageName: h.packageName } : {}),
       });
     }
   } else {

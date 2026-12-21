@@ -33,6 +33,7 @@ import './config.test';
 import './slopsquat.test';
 import './hooks.test';
 import './init.test';
+import './workspaceAudit.test';
 
 test('scanSecrets matches provider patterns and ignores ordinary strings', () => {
   assert.equal(scanSecrets('const k = "sk-abcdefghijklmnopqrstuvwxyz0123456789";').length, 1);

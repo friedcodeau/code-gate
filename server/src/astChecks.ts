@@ -19,6 +19,7 @@ export interface AstOffsetFinding {
   code: FindingCode;
   ruleId: string;
   message: string;
+  packageName?: string;
 }
 
 export interface AstCheckOptions {
@@ -691,6 +692,7 @@ export function collectAstFindings(
           code: 'import',
           ruleId: 'import/unknown',
           message: `AI Quality Gate: Import '${ref.specifier}' is not a declared dependency in package.json (or a Node builtin) — possible hallucinated import.`,
+          packageName: packageNameFromSpecifier(ref.specifier),
         });
       }
     }

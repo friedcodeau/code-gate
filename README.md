@@ -42,13 +42,27 @@ reviewers.
   `extends` (`recommended` | `strict`), `ignore` globs, per-rule severities,
   `allowPackages`, and slopsquat thresholds. Inline suppressions require a justification
   (`// code-gate-ignore <rule>: <reason>`).
-- 🧠 **Optional BYOK LLM Semantic Layer** — sends parseable, line-numbered code directly to
-  Claude, OpenAI, or Gemini (keys stored securely in VS Code `SecretStorage`).
+- 🧠 **Managed Pro ($10/mo + Opt-In PAYG) & BYOK Semantic Layer** — run zero-setup deep
+  reviews powered by **`gemini-4-neon` (`thinking_level: "high"`)** via
+  `https://api.codegate.friedcode.au` with diff-scoped prompts (cutting token usage by
+  70–90%), $10/month included credits, opt-in Pay-As-You-Go overage with a user-set monthly
+  spend cap, and **zero code retention** — or Bring Your Own Key for Claude, OpenAI, or
+  Gemini 4 (`gemini-4-hydrogen`).
+- 🔍 **Workspace & Unopened Git-Diff Auditing + Status Bar Control Center** — audit all
+  modified/untracked files (even unopened ones touched by coding agents) or scan the entire
+  workspace directly into the VS Code **Problems** panel, trigger manual **Deep Review
+  File / Selection**, and monitor audit scope and live credit balance from the Status Bar.
+- ⚡ **Expanded Quick Fixes** — one-click quote-aware secret-to-`process.env.*` fixes,
+  reason-required `code-gate-ignore` / `code-gate-ignore-file` insertions, `as any` →
+  `as unknown` & `.only` removal, `package.json` dependency removal, `.codegate.json`
+  `allowPackages` updates, and **Copy Fix Prompt for Coding Agent**.
 
 Works on JavaScript / TypeScript, JSX / TSX, and `package.json`.
 
-> **Status:** v0.1.0 — Agent Guardrail release (`init`, Claude Code / Cursor hooks,
-> `.codegate.json`, AI-cheat rules, npm slopsquatting defense, and reusable GitHub Action).
+> **Status:** v0.2.0 — Agent Guardrail + Managed Pro release (`init`, Claude Code / Cursor
+> hooks, `.codegate.json`, AI-cheat rules, npm slopsquatting defense, workspace/git-diff
+> editor audits, expanded Quick Fixes, reusable GitHub Action, and Cloudflare Worker billing
+> & Gemini 4 Neon proxy in `cloud/`).
 
 ## Quick Start
 
@@ -85,13 +99,19 @@ Install `friedcode.ai-quality-gate` from the **VS Code Marketplace** or **Open V
 git clone https://github.com/friedcodeau/code-gate.git
 cd code-gate
 npm install
-npm run package          # produces ai-quality-gate-0.1.0.vsix
-code --install-extension ai-quality-gate-0.1.0.vsix
+npm run package          # produces ai-quality-gate-0.2.0.vsix
+code --install-extension ai-quality-gate-0.2.0.vsix
 ```
 
-To enable the optional LLM layer in your editor, set `aiQualityGate.llmProvider` to
-`claude`, `openai`, or `gemini`, then run **`AI Quality Gate: Set API Key`** from the
-Command Palette to save your key in VS Code `SecretStorage`.
+To enable semantic AI reviews in your editor:
+- **Managed Pro ($10/mo + Opt-In PAYG):** Click the **Gate** Status Bar item (or run
+  **`AI Quality Gate: Sign In / Subscribe to Managed Pro ($10/mo)`**). Includes $10/month
+  of retail credits on `gemini-4-neon` (`thinking_level: "high"`), falls back safely to
+  local checks when exhausted unless you opt into PAYG with a spend cap, and retains zero
+  source code or findings on our servers.
+- **BYOK (Free):** Set `aiQualityGate.llmProvider` to `claude`, `openai`, or `gemini`, then
+  run **`AI Quality Gate: Set BYOK API Key`** from the Command Palette to save your key in
+  VS Code `SecretStorage`.
 
 ### 3. Gate pull requests with the GitHub Action
 
@@ -108,7 +128,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: friedcodeau/code-gate@v0.1.0
+      - uses: friedcodeau/code-gate@v0.2.0
         with:
           fail-on: error
           upload-sarif: true
@@ -126,6 +146,9 @@ node dist/cli.js --staged
 node dist/cli.js --base origin/main
 node dist/cli.js --all src/app.ts --format sarif
 
+# Run diff-scoped Managed Pro reviews in CI / pre-commit
+CODE_GATE_TOKEN=cg_live_... node dist/cli.js --staged --llm
+
 # Vet npm packages directly for slopsquatting risk
 node dist/cli.js check-pkg zod express
 
@@ -137,7 +160,7 @@ node dist/cli.js hook <claude-post-edit|claude-pre-bash|claude-stop|cursor-pre-s
 ```
 
 Flags: `--all`, `--staged`, `--base <ref>`, `--config <path>`, `--no-secrets`,
-`--no-slopsquat`, `--offline`, `--llm`, `--provider <claude|openai|gemini>`,
+`--no-slopsquat`, `--offline`, `--llm`, `--provider <managed|claude|openai|gemini>`,
 `--model <name>`, `--format <pretty|json|sarif>`, `--fail-on <error|warning|info|never>`.
 
 ## Configuration (`.codegate.json`)
@@ -176,15 +199,49 @@ const payload = raw as any;
 
 | Setting / Command | Default | Description |
 | --- | --- | --- |
-| `AI Quality Gate: Set API Key` | — | Stores your LLM API key securely in VS Code `SecretStorage`. |
-| `AI Quality Gate: Clear API Key` | — | Removes the stored API key from `SecretStorage`. |
-| `aiQualityGate.llmProvider` | `none` | `claude`, `openai`, `gemini`, or `none` (local checks only). |
-| `aiQualityGate.llmModel` | `""` | Override default model (`claude-sonnet-4-6`, `gpt-4o-mini`, `gemini-2.0-flash`). |
-| `aiQualityGate.cloudEndpoint` | `""` | Override provider API URL (proxies or compatible endpoints). |
+| `AI Quality Gate: Open Controls Menu` | — | Opens the Status Bar Control Center QuickPick. |
+| `AI Quality Gate: Deep Review Current File (AI)` | — | Triggers an immediate AI semantic review on the active file. |
+| `AI Quality Gate: Deep Review Selection (AI)` | — | Reviews only the highlighted selection plus imports & context. |
+| `AI Quality Gate: Audit Changed Files (Git Diff)` | — | Scans all modified/untracked files (including unopened ones) into Problems. |
+| `AI Quality Gate: Audit Entire Workspace` | — | Runs local AST, secret & slopsquat checks across the workspace. |
+| `AI Quality Gate: Copy Fix Prompt for Coding Agent` | — | Copies structured file findings to clipboard for Claude Code / Cursor / Copilot. |
+| `AI Quality Gate: Sign In / Subscribe to Managed Pro ($10/mo)` | — | Authenticates via browser OAuth (or manual token) for Managed Pro. |
+| `AI Quality Gate: Manage Pro Billing & Pay-As-You-Go Cap` | — | Opens Stripe Checkout/Portal or configures opt-in PAYG spend cap. |
+| `AI Quality Gate: Set BYOK API Key` | — | Stores your BYOK LLM API key securely in VS Code `SecretStorage`. |
+| `AI Quality Gate: Clear BYOK API Key` | — | Removes the stored BYOK API key from `SecretStorage`. |
+| `aiQualityGate.llmProvider` | `none` | `managed`, `claude`, `openai`, `gemini`, or `none` (local checks only). |
+| `aiQualityGate.llmModel` | `""` | Override default model (`gemini-4-neon` High for Managed Pro, `claude-sonnet-4-6`, `gpt-4o-mini`, `gemini-4-hydrogen`). |
+| `aiQualityGate.cloudEndpoint` | `""` | Override provider API URL (Managed Pro defaults to `https://api.codegate.friedcode.au`). |
 | `aiQualityGate.auditMode` | `fullDocument` | `fullDocument`, `changedLines`, or `gitDiff`. |
 | `aiQualityGate.debounceMs` | `400` | Debounce delay before auditing edits. |
-| `aiQualityGate.llmTrigger` | `onSave` | Dispatch LLM calls `onSave` (default) or `onChange`. |
-| `aiQualityGate.apiKey` *(deprecated)* | `""` | Legacy plaintext setting; use `AI Quality Gate: Set API Key` instead. |
+| `aiQualityGate.llmTrigger` | `onSave` | Dispatch LLM calls `onSave` (default), `onChange`, or `manual`. |
+| `aiQualityGate.minChangedLinesForAutoLlm` | `3` | Min changed lines before automatic `onSave`/`onChange` calls fire in Managed Pro mode. |
+| `aiQualityGate.apiKey` *(deprecated)* | `""` | Legacy plaintext setting; use `AI Quality Gate: Set BYOK API Key` instead. |
+
+## Managed Cloud Backend (`cloud/`)
+
+The deployable Cloudflare Worker + D1 + Stripe Billing + Gemini 4 Neon proxy lives in `cloud/`:
+
+```bash
+cd cloud
+npm install
+npm run cf-typegen           # regenerate worker-configuration.d.ts from wrangler.jsonc
+npm run typecheck
+npm test                     # Vitest + @cloudflare/vitest-plugin runtime & D1 tests
+
+# Provision & deploy
+npx wrangler d1 create code-gate-billing      # paste database_id into cloud/wrangler.jsonc
+npm run db:migrate:remote
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+npx wrangler secret put STRIPE_PRICE_ID_PRO_MONTHLY
+npx wrangler secret put GITHUB_CLIENT_ID
+npx wrangler secret put GITHUB_CLIENT_SECRET
+npm run deploy
+```
+
+**Privacy:** The Worker passes `store: false` to the Gemini Interactions API and logs/stores only user IDs, token counts, and micro-USD ledger amounts—never source code or findings.
 
 ## Development
 
@@ -199,20 +256,23 @@ npm run package      # build publishable .vsix
 
 ## Architecture
 
-- [`client/src/extension.ts`](client/src/extension.ts) — thin LSP client + `SecretStorage` API key commands.
-- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, `package.json` slopsquat checks, `.codegate.json` integration, LLM caching, Quick Fixes.
-- [`server/src/cli.ts`](server/src/cli.ts) — headless CLI (`audit`, `init`, `hook`, `check-pkg`).
+- [`client/src/extension.ts`](client/src/extension.ts) — LSP client, OAuth URI handler, `SecretStorage` credentials, commands, and billing UI.
+- [`client/src/statusBar.ts`](client/src/statusBar.ts) — Status Bar control item displaying audit scope, review activity, and Pro/PAYG credit balance.
+- [`server/src/server.ts`](server/src/server.ts) — LSP server: debounced auditing, `.codegate.json` watcher, `package.json` slopsquat checks, unopened workspace/git-diff requests, LLM caching, expanded Quick Fixes.
+- [`server/src/workspaceAudit.ts`](server/src/workspaceAudit.ts) — git-diff and full-workspace scanner for unopened files.
+- [`server/src/cli.ts`](server/src/cli.ts) — headless CLI (`audit`, `init`, `hook`, `check-pkg`) with `CODE_GATE_TOKEN` support.
 - [`server/src/checks.ts`](server/src/checks.ts) — unified local analysis pipeline, secret/entropy/placeholder/repetition scanners.
 - [`server/src/astChecks.ts`](server/src/astChecks.ts) — `@typescript-eslint/typescript-estree` structural security & AI-cheat rules.
 - [`server/src/config.ts`](server/src/config.ts) — `.codegate.json` loader, glob ignore matcher, and reason-required inline suppressions.
 - [`server/src/slopsquat.ts`](server/src/slopsquat.ts) — npm registry + weekly downloads slopsquatting detector and shell install parser.
 - [`server/src/hooks.ts`](server/src/hooks.ts) — stdin JSON hook handlers for Claude Code and Cursor.
 - [`server/src/init.ts`](server/src/init.ts) — non-destructive 1-command hook & config installer.
-- [`server/src/diff.ts`](server/src/diff.ts) — positional Myers line-diff engine.
-- [`server/src/quickFix.ts`](server/src/quickFix.ts) — quote-aware Secret Quick Fix edit builder.
+- [`server/src/diff.ts`](server/src/diff.ts) — positional Myers line-diff engine + diff/selection-scoped numbered prompt builders.
+- [`server/src/quickFix.ts`](server/src/quickFix.ts) — quote-aware Secret Quick Fix, suppression, `package.json` / `.codegate.json`, AI-cheat, and agent prompt builders.
 - [`server/src/packageInfo.ts`](server/src/packageInfo.ts) — monorepo dependency, `tsconfig` path alias, and `#` subpath import resolver.
 - [`server/src/report.ts`](server/src/report.ts) — CLI arg parser, exit-code logic, and Pretty / JSON / SARIF 2.1.0 formatters.
-- [`server/src/llm.ts`](server/src/llm.ts) — BYOK Claude / OpenAI / Gemini client.
+- [`server/src/llm.ts`](server/src/llm.ts) — Managed Pro + BYOK Claude / OpenAI / Gemini 4 (`v1/interactions`) client.
+- [`cloud/`](cloud) — Cloudflare Worker + D1 micro-USD ledger + Stripe Billing ($10/mo + metered PAYG) + `gemini-4-neon` (High) proxy.
 - [`action.yml`](action.yml) — reusable composite GitHub Action with SARIF upload.
 
 ## Publishing

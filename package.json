@@ -2,7 +2,7 @@
   "name": "ai-quality-gate",
   "displayName": "AI Quality Gate",
   "description": "Audits AI-generated code diffs to prevent vibe coding leakage.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "friedcode",
   "author": "ithadu",
   "license": "MIT",
@@ -49,14 +49,68 @@
   "contributes": {
     "commands": [
       {
+        "command": "aiQualityGate.openMenu",
+        "title": "AI Quality Gate: Open Controls Menu"
+      },
+      {
+        "command": "aiQualityGate.reviewFile",
+        "title": "AI Quality Gate: Deep Review Current File (AI)"
+      },
+      {
+        "command": "aiQualityGate.reviewSelection",
+        "title": "AI Quality Gate: Deep Review Selection (AI)"
+      },
+      {
+        "command": "aiQualityGate.auditGitDiff",
+        "title": "AI Quality Gate: Audit Changed Files (Git Diff)"
+      },
+      {
+        "command": "aiQualityGate.auditWorkspace",
+        "title": "AI Quality Gate: Audit Entire Workspace"
+      },
+      {
+        "command": "aiQualityGate.clearUnopenedDiagnostics",
+        "title": "AI Quality Gate: Clear Unopened File Diagnostics"
+      },
+      {
+        "command": "aiQualityGate.copyAgentPrompt",
+        "title": "AI Quality Gate: Copy Fix Prompt for Coding Agent"
+      },
+      {
+        "command": "aiQualityGate.signInManaged",
+        "title": "AI Quality Gate: Sign In / Subscribe to Managed Pro ($10/mo)"
+      },
+      {
+        "command": "aiQualityGate.signOutManaged",
+        "title": "AI Quality Gate: Sign Out of Managed Pro"
+      },
+      {
+        "command": "aiQualityGate.manageBilling",
+        "title": "AI Quality Gate: Manage Pro Billing & Pay-As-You-Go Cap"
+      },
+      {
         "command": "aiQualityGate.setApiKey",
-        "title": "AI Quality Gate: Set API Key"
+        "title": "AI Quality Gate: Set BYOK API Key"
       },
       {
         "command": "aiQualityGate.clearApiKey",
-        "title": "AI Quality Gate: Clear API Key"
+        "title": "AI Quality Gate: Clear BYOK API Key"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "aiQualityGate.reviewSelection",
+          "when": "editorHasSelection && resourceLangId =~ /^(typescript|javascript|typescriptreact|javascriptreact)$/",
+          "group": "aiQualityGate@1"
+        },
+        {
+          "command": "aiQualityGate.copyAgentPrompt",
+          "when": "resourceLangId =~ /^(typescript|javascript|typescriptreact|javascriptreact)$/",
+          "group": "aiQualityGate@2"
+        }
+      ]
+    },
     "configuration": {
       "type": "object",
       "title": "AI Quality Gate",
@@ -65,34 +119,36 @@
           "type": "string",
           "enum": [
             "none",
+            "managed",
             "claude",
             "openai",
             "gemini"
           ],
           "enumDescriptions": [
             "Disable the LLM semantic layer — local checks only.",
-            "Use the Anthropic Claude API.",
-            "Use the OpenAI API.",
-            "Use the Google Gemini API."
+            "Use AI Quality Gate Managed Pro ($10/mo + opt-in PAYG, powered by Gemini 4 Neon High).",
+            "Bring Your Own Key: Anthropic Claude API.",
+            "Bring Your Own Key: OpenAI API.",
+            "Bring Your Own Key: Google Gemini API (v1 Interactions)."
           ],
           "default": "none",
-          "description": "Which LLM provider to use for deep semantic code auditing. Set to 'none' to run local checks only."
+          "description": "Which LLM provider to use for deep semantic code auditing. Choose 'managed' for zero-key Pro reviews ($10/mo + opt-in PAYG), a BYOK provider, or 'none' for local checks only."
         },
         "aiQualityGate.apiKey": {
           "type": "string",
           "default": "",
-          "deprecationMessage": "Deprecated: Run the 'AI Quality Gate: Set API Key' command to store your API key securely in VS Code SecretStorage.",
-          "description": "API key for the selected LLM provider (Claude, OpenAI, or Gemini)."
+          "deprecationMessage": "Deprecated: Run the 'AI Quality Gate: Set BYOK API Key' command to store your API key securely in VS Code SecretStorage.",
+          "description": "API key for the selected BYOK LLM provider (Claude, OpenAI, or Gemini)."
         },
         "aiQualityGate.llmModel": {
           "type": "string",
           "default": "",
-          "description": "Override the default model for the selected provider. Leave empty to use the recommended default (Claude: claude-sonnet-4-6, OpenAI: gpt-4o-mini, Gemini: gemini-2.0-flash)."
+          "description": "Override the default model for the selected BYOK provider. Leave empty to use the recommended default (Managed Pro: gemini-4-neon High, Claude: claude-sonnet-4-6, OpenAI: gpt-4o-mini, Gemini BYOK: gemini-4-hydrogen)."
         },
         "aiQualityGate.cloudEndpoint": {
           "type": "string",
           "default": "",
-          "description": "Override the default API endpoint URL for the selected provider. Useful for proxies or self-hosted compatible endpoints. Leave empty to use the official API."
+          "description": "Override the default API endpoint URL for the selected provider (Managed Pro defaults to https://api.codegate.friedcode.au). Useful for proxies or self-hosted deployments."
         },
         "aiQualityGate.auditMode": {
           "type": "string",
@@ -119,14 +175,22 @@
           "type": "string",
           "enum": [
             "onSave",
-            "onChange"
+            "onChange",
+            "manual"
           ],
           "enumDescriptions": [
-            "Only call the LLM when the file is saved — local checks still run live as you type.",
-            "Call the LLM on every debounced edit, same as the local checks (more responsive, more API calls)."
+            "Call the LLM when the file is saved — local checks still run live as you type.",
+            "Call the LLM on every debounced edit, same as local checks (more responsive, more API calls).",
+            "Only call the LLM when explicitly triggered via 'Deep Review File / Selection' or 'Audit Changed Files'."
           ],
           "default": "onSave",
-          "description": "When to dispatch the LLM semantic layer. Local checks always run live; this only controls the (billed) LLM call."
+          "description": "When to dispatch the LLM semantic layer. Local checks always run live; this only controls the billed LLM call."
+        },
+        "aiQualityGate.minChangedLinesForAutoLlm": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "description": "Minimum changed non-empty lines required before automatic onSave/onChange calls fire in Managed Pro mode (prevents credit burn on trivial saves; manual reviews always run)."
         }
       }
     }
