@@ -100,6 +100,19 @@ test('scanEntropySecrets flags high-entropy credential assignments and skips pla
     scanEntropySecrets('const token = "aaaaaaaaaaaaaaaaaaaaaaaa";').length,
     0
   );
+  // SecretStorage / LSP identifier constants are names, not credentials.
+  assert.equal(
+    scanEntropySecrets("const SECRET_MANAGED_TOKEN = 'aiQualityGate.managedToken';").length,
+    0
+  );
+  assert.equal(
+    scanEntropySecrets("const LSP_SET_MANAGED_TOKEN_METHOD = 'aiQualityGate/setManagedToken';").length,
+    0
+  );
+  assert.equal(
+    scanEntropySecrets("const SECRET_BYOK_KEY = 'aiQualityGate.apiKey';").length,
+    0
+  );
 });
 
 test('regex fallback scanners ignore comments and match unsafe patterns', () => {

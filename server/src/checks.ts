@@ -160,6 +160,24 @@ const CREDENTIAL_NAME_RE =
 const PLACEHOLDER_VALUE_RE =
   /^(x+|0+|1+|\*+|\.+|-+)$|your|example|changeme|placeholder|dummy|sample|<[^>]+>|\$\{/i;
 
+/**
+ * SecretStorage keys, LSP method names, and other namespaced identifiers
+ * (`aiQualityGate.managedToken`, `aiQualityGate/setManagedToken`) are labels,
+ * not credentials. Generated secrets almost never look like dotted or
+ * slash-separated camelCase names, and they almost always contain digits.
+ */
+function looksLikeIdentifierLabel(value: string): boolean {
+  if (/^[A-Za-z_][A-Za-z0-9_]*([./][A-Za-z_][A-Za-z0-9_]*)+$/.test(value)) {
+    return true;
+  }
+  return (
+    !/[0-9]/.test(value) &&
+    /^[A-Za-z][A-Za-z0-9_]*$/.test(value) &&
+    /[a-z]/.test(value) &&
+    /[A-Z]/.test(value)
+  );
+}
+
 function shannonEntropy(s: string): number {
   const freq = new Map<string, number>();
   for (const ch of s) {
@@ -185,7 +203,11 @@ export function scanEntropySecrets(text: string, entropyThreshold = 3.4): Secret
   let m: RegExpExecArray | null;
   while ((m = CREDENTIAL_NAME_RE.exec(text)) !== null) {
     const value = m[2];
-    if (PLACEHOLDER_VALUE_RE.test(value) || shannonEntropy(value) < entropyThreshold) {
+    if (
+      PLACEHOLDER_VALUE_RE.test(value) ||
+      looksLikeIdentifierLabel(value) ||
+      shannonEntropy(value) < entropyThreshold
+    ) {
       continue;
     }
     const valueStart = m.index + m[0].lastIndexOf(value);
