@@ -16,6 +16,8 @@ package-lock.json
 dist/*.test.js
 dist-npm/**
 images/*.svg
+images/demo.gif
+docs/**
 **/*.map
 **/*.ts
 .gitignore
