@@ -1,0 +1,34 @@
+name: Feature Request
+description: Suggest a new check, coding agent integration, or improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for a new rule, editor command, or agent integration? Tell us about it!
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem or AI coding failure mode does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the rule, CLI flag, hook behavior, or UX you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Code Examples (optional)
+      description: Show code that should be flagged and code that should pass.
+      render: ts
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (optional)
+      description: Any other approaches or workarounds you considered.

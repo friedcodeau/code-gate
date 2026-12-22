@@ -159,6 +159,10 @@ const CREDENTIAL_NAME_RE =
   /(?:const|let|var|public|private|readonly)?\s*[\w.]*(key|token|secret|password|passwd|credential|apikey|auth)[\w]*\s*[:=]\s*['"]([^'"]{20,})['"]/gi;
 const PLACEHOLDER_VALUE_RE =
   /^(x+|0+|1+|\*+|\.+|-+)$|your|example|changeme|placeholder|dummy|sample|<[^>]+>|\$\{/i;
+// Dotted/slashed/colon-delimited identifier names (SecretStorage keys, LSP
+// method names, config paths, event names) consist purely of alphabetic
+// segments with no digits, yet can exceed the Shannon entropy threshold.
+const IDENTIFIER_KEY_RE = /^[a-z][a-zA-Z]*(?:[./:][a-zA-Z]+)+$/;
 
 function shannonEntropy(s: string): number {
   const freq = new Map<string, number>();
@@ -185,7 +189,11 @@ export function scanEntropySecrets(text: string, entropyThreshold = 3.4): Secret
   let m: RegExpExecArray | null;
   while ((m = CREDENTIAL_NAME_RE.exec(text)) !== null) {
     const value = m[2];
-    if (PLACEHOLDER_VALUE_RE.test(value) || shannonEntropy(value) < entropyThreshold) {
+    if (
+      PLACEHOLDER_VALUE_RE.test(value) ||
+      IDENTIFIER_KEY_RE.test(value) ||
+      shannonEntropy(value) < entropyThreshold
+    ) {
       continue;
     }
     const valueStart = m.index + m[0].lastIndexOf(value);
