@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a false positive, false negative, crash, or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill in the details below so we can reproduce and fix it quickly.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI (@friedcodeau/code-gate)
+        - VS Code / Open VSX Extension
+        - Claude Code / Cursor Hooks
+        - GitHub Action
+        - Cloud Backend (cloud/)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "e.g. 0.2.1"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug (include rule IDs if reporting a false positive or false negative).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction
+      description: Paste a minimal code snippet, command, or `.codegate.json` that reproduces the issue.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect AI Quality Gate to do?
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, Node.js version, editor / coding agent version"
