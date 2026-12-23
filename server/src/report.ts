@@ -35,7 +35,7 @@ export interface SarifRuleDescriptor {
   defaultConfiguration: { level: 'error' | 'warning' | 'note' };
 }
 
-export const TOOL_VERSION = '0.2.1';
+export const TOOL_VERSION = '0.2.2';
 
 export const SARIF_RULES: SarifRuleDescriptor[] = [
   {
