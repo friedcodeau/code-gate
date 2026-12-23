@@ -2,10 +2,11 @@
 
 [![CI](https://github.com/friedcodeau/code-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/friedcodeau/code-gate/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/@friedcodeau/code-gate.svg)](https://www.npmjs.com/package/@friedcodeau/code-gate)
-[![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/friedcode.ai-quality-gate.svg)](https://marketplace.visualstudio.com/items?itemName=friedcode.ai-quality-gate)
+[![Open VSX Downloads](https://img.shields.io/open-vsx/dt/friedcode/ai-quality-gate.svg)](https://open-vsx.org/extension/friedcode/ai-quality-gate)
+[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code%20Marketplace-friedcode.ai--quality--gate-007ACC)](https://marketplace.visualstudio.com/items?itemName=friedcode.ai-quality-gate)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> Deterministic guardrail for coding agents (Claude Code, Cursor, Windsurf), pre-commit, and CI — stops hardcoded secrets, AI shortcuts, unsafe patterns, hallucinated imports, and slopsquatted npm packages **before code ever reaches a PR.**
+> Deterministic guardrail for coding agents (Claude Code, Cursor), pre-commit, and CI — stops hardcoded secrets, AI shortcuts, unsafe patterns, hallucinated imports, and slopsquatted npm packages **before code ever reaches a PR.**
 
 ![AI Quality Gate CLI demo](images/demo.gif)
 
@@ -52,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: friedcodeau/code-gate@v0.2.1
+      - uses: friedcodeau/code-gate@v0.2.2
         with:
           fail-on: error
           upload-sarif: true
@@ -71,10 +72,10 @@ jobs:
 
 ## Supported Tools
 
-- **Coding Agents:** Claude Code (`PostToolUse`, `PreToolUse`, `Stop`), Cursor (`beforeShellExecution`, `afterFileEdit`), Windsurf
+- **Coding Agents:** Claude Code (`PostToolUse`, `PreToolUse`, `Stop`), Cursor (`beforeShellExecution`, `afterFileEdit`)
 - **Editors:** VS Code, Cursor, Windsurf, and Open VSX-compatible editors (`friedcode.ai-quality-gate`)
 - **CLI & Git:** `@friedcodeau/code-gate` on npm, git `pre-commit` hook, Pretty / JSON / SARIF 2.1.0 output
-- **CI / CD:** Reusable GitHub Action (`friedcodeau/code-gate@v0.2.1`) with GitHub Code Scanning SARIF upload
+- **CI / CD:** Reusable GitHub Action (`friedcodeau/code-gate@v0.2.2`) with GitHub Code Scanning SARIF upload
 
 ## Documentation
 

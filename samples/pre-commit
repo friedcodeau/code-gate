@@ -11,7 +11,7 @@
 #
 # To bypass for a single commit:  git commit --no-verify
 
-if ! npx @friedcode/code-gate --staged --fail-on error; then
+if ! npx -y @friedcodeau/code-gate --staged --fail-on error; then
   echo ""
   echo "AI Quality Gate found issues in your staged changes. Commit aborted."
   echo "Fix the issues above, or run 'git commit --no-verify' to bypass."

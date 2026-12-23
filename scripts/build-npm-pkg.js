@@ -26,7 +26,13 @@ async function main() {
   });
   fs.chmodSync(cliOut, 0o755);
 
-  fs.copyFileSync(path.join(rootDir, 'README.md'), path.join(outDir, 'README.md'));
+  const rawBase = 'https://raw.githubusercontent.com/friedcodeau/code-gate/main/';
+  const blobBase = 'https://github.com/friedcodeau/code-gate/blob/main/';
+  const readme = fs
+    .readFileSync(path.join(rootDir, 'README.md'), 'utf8')
+    .replace(/!\[([^\]]*)\]\((?!https?:\/\/)([^)]+)\)/g, `![$1](${rawBase}$2)`)
+    .replace(/(?<!!)\[([^\]]+)\]\((?!https?:\/\/|#)([^)]+)\)/g, `[$1](${blobBase}$2)`);
+  fs.writeFileSync(path.join(outDir, 'README.md'), readme, 'utf8');
   fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(outDir, 'LICENSE'));
 
   const npmPkg = {

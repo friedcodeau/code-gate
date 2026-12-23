@@ -1,7 +1,8 @@
 name: Release
 
-# Publishes one version to the VS Code Marketplace and Open VSX, then creates
-# the GitHub Release. npm is not part of this release.
+# Publishes one version to the VS Code Marketplace, Open VSX, and (when Actions
+# variable PUBLISH_NPM is "true") @friedcodeau/code-gate on npm, then creates
+# the GitHub Release with the packaged VSIX.
 #
 # Nothing is published until every prerequisite below succeeds. A later target
 # failing does not skip the rest silently: the job fails, and re-running it
@@ -16,14 +17,11 @@ name: Release
 #    https://open-vsx.org/user-settings/namespaces
 #    The public id must match package.json `"publisher"`.
 # 3. Add the repository Actions secret OVSX_PAT (publish rights for that namespace).
-# 4. Push a tag `vX.Y.Z` that matches package.json `version`.
-#
-# npm publish is off. `@friedcodeau/code-gate` is not published. To turn it back
-# on later, set the Actions variable PUBLISH_NPM to the string true and add
-# the NPM_TOKEN secret (publish rights for @friedcodeau/code-gate). The steps
-# gated by that variable then verify the token and publish dist-npm. Do not
-# npm-publish the extension root; it is "private": true and prepublishOnly
-# refuses `npm publish` of ai-quality-gate.
+# 4. For npm CLI publishing (`@friedcodeau/code-gate`), set Actions variable
+#    PUBLISH_NPM=true and add the NPM_TOKEN secret with publish rights for
+#    `@friedcodeau/code-gate`. Do not npm-publish the extension root; it is
+#    "private": true and prepublishOnly refuses `npm publish` of ai-quality-gate.
+# 5. Push a tag `vX.Y.Z` that matches package.json `version`.
 
 on:
   push:

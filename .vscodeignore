@@ -20,3 +20,8 @@ images/*.svg
 **/*.ts
 .gitignore
 .DS_Store
+docs/**
+AGENTS.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+SECURITY.md
